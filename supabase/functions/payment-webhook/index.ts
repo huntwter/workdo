@@ -180,24 +180,45 @@ Deno.serve(async (req: Request) => {
         .update({ status: fullRefund ? 'refunded' : 'partially_refunded' })
         .eq('id', tx.id);
 
-      await admin
+      const { data: bookingRow } = await admin
         .from('bookings')
         .update({ payment_status: fullRefund ? 'refunded' : 'partially_refunded' })
-        .eq('id', tx.booking_id);
+        .eq('id', tx.booking_id)
+        .select('customer_id')
+        .maybeSingle();
 
-      await admin.from('refunds').upsert(
-        {
-          payment_transaction_id: tx.id,
-          booking_id: tx.booking_id,
-          requested_by: tx.booking_id, // fallback overwritten if existing refund row matched
-          amount_paise: refundAmount,
-          reason: 'Razorpay webhook refund.processed',
-          provider_refund_id: providerRefundId,
-          status: 'processed',
-          processed_at: new Date().toISOString(),
-        },
-        { onConflict: 'provider_refund_id' }
-      ).catch(() => {});
+      if (providerRefundId && refundAmount > 0 && bookingRow?.customer_id) {
+        const { data: existingRefund } = await admin
+          .from('refunds')
+          .select('id')
+          .eq('provider_refund_id', providerRefundId)
+          .maybeSingle();
+
+        const processedAt = new Date().toISOString();
+        const { error: refundErr } = existingRefund
+          ? await admin
+              .from('refunds')
+              .update({
+                status: 'processed',
+                amount_paise: refundAmount,
+                processed_at: processedAt,
+              })
+              .eq('id', existingRefund.id)
+          : await admin.from('refunds').insert({
+              payment_transaction_id: tx.id,
+              booking_id: tx.booking_id,
+              requested_by: bookingRow.customer_id,
+              amount_paise: refundAmount,
+              reason: 'Razorpay webhook refund.processed',
+              provider_refund_id: providerRefundId,
+              status: 'processed',
+              processed_at: processedAt,
+            });
+
+        if (refundErr) {
+          console.error('refund webhook sync error:', refundErr.message);
+        }
+      }
     }
   }
 

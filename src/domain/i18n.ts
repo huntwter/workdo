@@ -51,7 +51,9 @@ export function t(
 }
 
 export function formatIstDate(isoOrDate: string): string {
-  const d = new Date(isoOrDate);
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(isoOrDate)
+    ? new Date(`${isoOrDate}T12:00:00+05:30`)
+    : new Date(isoOrDate);
   if (Number.isNaN(d.getTime())) return isoOrDate;
   return new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -72,5 +74,45 @@ export function formatIstDateTime(iso: string): string {
     minute: '2-digit',
     hour12: true,
   }).format(d);
+}
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Returns the YYYY-MM-DD calendar date in Asia/Kolkata (UTC+05:30, no DST)
+ * independent of the device or JS runtime timezone.
+ */
+export function getIstDateKey(input: Date | string = new Date()): string {
+  if (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input)) {
+    return input;
+  }
+  const d = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(d.getTime())) {
+    return typeof input === 'string' ? input.slice(0, 10) : '';
+  }
+  const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Parses a YYYY-MM-DD date string into a Date anchored at 12:00 PM IST.
+ */
+export function parseIstDateKey(dateKey: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+  const parsed = new Date(`${dateKey}T12:00:00+05:30`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Returns a Date anchored at 12:00 PM IST offset by `offsetDays` from `from` in IST.
+ */
+export function getIstOffsetDate(offsetDays: number, from: Date = new Date()): Date {
+  const baseKey = getIstDateKey(from);
+  const baseNoon = parseIstDateKey(baseKey) ?? from;
+  return new Date(baseNoon.getTime() + offsetDays * DAY_MS);
 }
 

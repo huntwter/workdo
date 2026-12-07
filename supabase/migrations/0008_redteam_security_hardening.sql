@@ -583,6 +583,9 @@ BEGIN
     IF v_booking.status NOT IN ('ARRIVED', 'IN_PROGRESS') THEN
       RAISE EXCEPTION 'Additional work quotes can only be raised during active job execution';
     END IF;
+    IF v_booking.payment_status IN ('paid', 'partially_refunded', 'refunded') THEN
+      RAISE EXCEPTION 'Cannot add additional work charges after payment settlement';
+    END IF;
 
     INSERT INTO public.worker_quotes (
       request_id, booking_id, worker_id, is_additional_work,
@@ -660,6 +663,127 @@ BEGIN
   END IF;
 
   RETURN v_quote;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.respond_to_quote(p_quote_id uuid, p_accept boolean)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_quote public.worker_quotes%ROWTYPE;
+  v_req public.service_requests%ROWTYPE;
+  v_booking public.bookings%ROWTYPE;
+  v_fin RECORD;
+  v_new_subtotal bigint;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  SELECT * INTO v_quote FROM public.worker_quotes WHERE id = p_quote_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Quotation not found';
+  END IF;
+
+  SELECT * INTO v_req FROM public.service_requests WHERE id = v_quote.request_id FOR UPDATE;
+  IF NOT FOUND OR v_req.customer_id <> v_uid THEN
+    RAISE EXCEPTION 'Unauthorized to respond to this quotation';
+  END IF;
+
+  IF v_quote.is_additional_work THEN
+    IF v_quote.status <> 'additional_pending' THEN
+      RAISE EXCEPTION 'Additional work quote already resolved';
+    END IF;
+    IF p_accept AND v_quote.expires_at < now() THEN
+      UPDATE public.worker_quotes SET status = 'expired', responded_at = now() WHERE id = v_quote.id;
+      RAISE EXCEPTION 'Quote has expired';
+    END IF;
+
+    IF p_accept THEN
+      PERFORM set_config('workdo.trusted_rpc', 'on', true);
+      SELECT * INTO v_booking FROM public.bookings WHERE id = v_quote.booking_id FOR UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Booking not found for additional work quote';
+      END IF;
+      IF v_booking.status NOT IN ('ARRIVED', 'IN_PROGRESS', 'AWAITING_CUSTOMER_CONFIRMATION') THEN
+        RAISE EXCEPTION 'Additional work quote can only be approved before booking completion';
+      END IF;
+      IF v_booking.payment_status IN ('paid', 'partially_refunded', 'refunded') THEN
+        RAISE EXCEPTION 'Cannot add additional work charges after payment settlement';
+      END IF;
+
+      v_new_subtotal := v_booking.subtotal_paise + v_quote.total_paise;
+      SELECT * INTO v_fin FROM public.compute_booking_financials(v_new_subtotal, v_booking.category_id);
+
+      UPDATE public.bookings SET
+        labour_paise = labour_paise + v_quote.labour_paise,
+        materials_paise = materials_paise + v_quote.materials_paise,
+        additional_paise = additional_paise + v_quote.additional_paise + v_quote.visit_fee_paise,
+        subtotal_paise = v_new_subtotal,
+        commission_rate_bps = v_fin.commission_rate_bps,
+        commission_paise = v_fin.commission_paise,
+        payment_fee_paise = v_fin.payment_fee_paise,
+        tax_paise = v_fin.tax_paise,
+        total_paise = v_fin.total_paise,
+        worker_net_paise = v_fin.worker_net_paise
+      WHERE id = v_booking.id
+      RETURNING * INTO v_booking;
+
+      UPDATE public.worker_quotes SET status = 'additional_approved', responded_at = now() WHERE id = v_quote.id;
+      INSERT INTO public.booking_messages (booking_id, sender_id, message_type, body)
+      VALUES (v_booking.id, v_uid, 'system', 'Customer approved additional work estimate.');
+      RETURN jsonb_build_object('booking', to_jsonb(v_booking), 'quote_status', 'additional_approved');
+    ELSE
+      UPDATE public.worker_quotes SET status = 'additional_declined', responded_at = now() WHERE id = v_quote.id;
+      RETURN jsonb_build_object('booking_id', v_quote.booking_id, 'quote_status', 'additional_declined');
+    END IF;
+  END IF;
+
+  IF v_quote.status <> 'pending' THEN
+    RAISE EXCEPTION 'Quotation is no longer pending';
+  END IF;
+
+  IF NOT p_accept THEN
+    UPDATE public.worker_quotes SET status = 'declined', responded_at = now() WHERE id = v_quote.id;
+    INSERT INTO public.notifications (user_id, type, title, body, data_json)
+    VALUES (
+      v_quote.worker_id, 'quote_declined', 'Quotation declined',
+      'Customer declined your quotation for ' || v_req.public_area_label,
+      jsonb_build_object('request_id', v_req.id, 'quote_id', v_quote.id)
+    );
+    RETURN jsonb_build_object('quote_status', 'declined');
+  END IF;
+
+  IF v_quote.expires_at < now() THEN
+    UPDATE public.worker_quotes SET status = 'expired', responded_at = now() WHERE id = v_quote.id;
+    RAISE EXCEPTION 'Quotation has expired';
+  END IF;
+
+  IF v_req.status NOT IN ('open', 'quoted') THEN
+    RAISE EXCEPTION 'Service request has already been booked or closed';
+  END IF;
+
+  UPDATE public.worker_quotes SET status = 'accepted', responded_at = now() WHERE id = v_quote.id;
+  UPDATE public.worker_quotes
+    SET status = 'superseded', responded_at = now()
+    WHERE request_id = v_req.id AND id <> v_quote.id AND status = 'pending';
+
+  UPDATE public.service_requests SET status = 'accepted' WHERE id = v_req.id;
+
+  v_booking := public._create_booking_from_acceptance(v_req, v_quote.worker_id, v_quote, v_uid, 'customer');
+
+  INSERT INTO public.notifications (user_id, type, title, body, data_json)
+  VALUES (
+    v_quote.worker_id, 'booking_confirmed', 'Quotation accepted!',
+    'Booking ' || v_booking.booking_number || ' is confirmed.',
+    jsonb_build_object('booking_id', v_booking.id, 'request_id', v_req.id)
+  );
+
+  RETURN jsonb_build_object('booking', to_jsonb(v_booking), 'quote_status', 'accepted');
 END;
 $$;
 

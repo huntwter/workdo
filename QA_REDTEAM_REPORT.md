@@ -13,7 +13,7 @@ An exhaustive code, database, RLS, Edge Function, payment, UI/UX, Android manife
 During this red-team audit, **4 P0 (Critical)** security/data-integrity vulnerabilities, **6 P1 (High)** backend/payment/authorization defects, and **4 P2 (Medium)** client UX/permission issues were uncovered and remediated directly in source code, SQL migrations (`0008_redteam_security_hardening.sql`), Edge Functions, and `app.json`. Regression tests covering every fix were added and executed.
 
 **Honest Environment Scope & Limitations:**
-- All static checks (`tsc --noEmit`), linting (`expo lint`), Vitest suites (`6` files, `27` tests), Expo health checks (`expo-doctor`: `20/20`), Android native prebuild (`expo prebuild --platform android`), and Android Hermes production bundle compilation (`expo export --platform android`: `2005` modules) **PASSED**.
+- All static checks (`tsc --noEmit`), linting (`expo lint`), Vitest suites (`6` files, `29` tests), Expo health checks (`expo-doctor`: `20/20`), Android native prebuild (`expo prebuild --platform android`), and Android Hermes production bundle compilation (`expo export --platform android`: `2005` modules) **PASSED**.
 - Live Supabase DB execution (`supabase start` / `db push`), live SMS OTP delivery, live Razorpay Merchant Checkout, and physical/emulator Android APK installation & UI runtime testing remain **BLOCKED** in this local workstation environment because Docker, Supabase CLI/project credentials (`.env`), Android SDK/emulator (`adb`), and Razorpay merchant keys are not configured here.
 
 ---
@@ -97,6 +97,17 @@ During this red-team audit, **4 P0 (Critical)** security/data-integrity vulnerab
   6. `(auth)/login.tsx` now enforces a 30s Resend OTP cooldown and adds a Change Mobile Number control.
   7. `worker-onboarding.tsx` fixed `Number(radiusKm) || 10` silent coercion of `0` so validation rejects invalid `0 km`.
 
+### Finding 8 — [P1/P2 Follow-Up Fixes] Refund Webhook Crash, Order Retry Shape, Post-Payment Quote Lock, IST Date Drift & Client Hook Bugs
+- **Severity:** P1 (High) / P2 (Medium)
+- **Affected Component:** `supabase/functions/payment-webhook/index.ts`, `supabase/functions/payment-create-order/index.ts`, `supabase/migrations/0008_redteam_security_hardening.sql`, `src/domain/i18n.ts`, `src/app/booking/create.tsx`, `src/app/booking/[id].tsx`, `src/app/(worker)/index.tsx`, `src/app/(customer)/index.tsx`
+- **Evidence & Fixes:**
+  1. `payment-webhook/index.ts` previously wrote `requested_by: tx.booking_id` (violating `refunds.requested_by -> public.users(id)`) and called `.catch()` on a Supabase PostgREST builder (`TypeError` in JS). Fixed to look up existing refunds first, resolve `bookings.customer_id` as valid requester, and handle `{ error }` cleanly.
+  2. `payment-create-order/index.ts` previously omitted `checkoutConfig` on `idempotency_key` retries and did not reject retries when `existingOrder.status === 'paid'` or `bookingRow.payment_status === 'paid'`. Fixed retry responses to always return full `checkoutConfig` and return HTTP `409` on already-paid orders/bookings.
+  3. `0008_redteam_security_hardening.sql` now blocks `submit_worker_quote` (additional work) and `respond_to_quote` from mutating `bookings.total_paise` once `payment_status IN ('paid', 'partially_refunded', 'refunded')`.
+  4. Added fixed `UTC+05:30` IST helpers (`getIstDateKey`, `parseIstDateKey`, `getIstOffsetDate`) in `src/domain/i18n.ts` and replaced UTC `.toISOString().slice(0, 10)` calls in `booking/create.tsx`, `booking/[id].tsx`, and `(worker)/index.tsx` (preventing off-by-one dates between 00:00 and 05:30 IST).
+  5. Removed redundant mount/location `reload(false)` effect in `(customer)/index.tsx` (already triggered by `useAsyncResource`), guarded `booking/create.tsx` draft hydration with `draftHydratedRef` so saved progress isn't overwritten or re-applied on field change, and added modal timer cleanup / input reset in `booking/[id].tsx`.
+- **Verification Result:** Covered by `tests/redteamRegression.test.ts` and `tests/validationAndLocation.test.ts`; `typecheck`, `lint`, `vitest` (`29/29`), `expo-doctor`, and Android export re-run cleanly after edits. Live Postgres/Edge/device execution remains **BLOCKED**.
+
 ---
 
 ## 4. Supply Chain Audit (`npm audit --omit=dev`)
@@ -112,7 +123,7 @@ During this red-team audit, **4 P0 (Critical)** security/data-integrity vulnerab
 |---|---|---|
 | TypeScript (`npm run typecheck`) | **PASSED** | `tsc --noEmit` exited `0` with 0 errors across all app/test files |
 | ESLint (`npm run lint`) | **PASSED** | `expo lint` (ESLint 9 + React Compiler rules) exited `0` with 0 errors |
-| Automated Tests (`npm test`) | **PASSED** | Vitest ran `6` test files (`27` tests): pricing, state machine, validation/location, workflows, security & red-team regression — all 27 passed |
+| Automated Tests (`npm test`) | **PASSED** | Vitest ran `6` test files (`29` tests): pricing, state machine, validation/location, workflows, security & red-team regression — all 29 passed |
 | Expo Project Health (`npx expo-doctor`) | **PASSED** | `20/20` checks passed cleanly |
 | Android Hermes Bundle (`expo export --platform android`) | **PASSED** | Bundled `2005` modules (`entry-*.hbc`, 6.2 MB) with React Compiler enabled |
 | Android Native Prebuild (`expo prebuild --platform android`) | **PASSED** | Generated valid `android/` project (`com.workdo.app`, `RECORD_AUDIO` & `ACCESS_BACKGROUND_LOCATION` removed) |

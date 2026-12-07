@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInRight, useReducedMotion } from 'react-native-reanimated';
 import { PriceBreakdown } from '@/components/domain/PriceBreakdown';
@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Screen } from '@/components/ui/Screen';
 import { AppText } from '@/components/ui/Typography';
+import { formatIstDate, getIstDateKey, getIstOffsetDate, parseIstDateKey } from '@/domain/i18n';
 import { formatInrFromPaise } from '@/domain/pricing';
 import { createIdempotencyKey, isValidIndianPinCode } from '@/domain/validation';
 import { useAsyncResource } from '@/hooks/useAsyncResource';
@@ -82,7 +83,7 @@ export default function CreateBookingWizardScreen() {
   const [stateName, setStateName] = useState(selectedLocation.state);
   const [pinCode, setPinCode] = useState(selectedLocation.pinCode);
 
-  const [selectedDate, setSelectedDate] = useState<Date>(new Date());
+  const [selectedDate, setSelectedDate] = useState<Date>(() => getIstOffsetDate(0));
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState(TIME_SLOTS[1]);
   const [preferredWorkerId, setPreferredWorkerId] = useState<string | null>(
@@ -106,9 +107,12 @@ export default function CreateBookingWizardScreen() {
   const categories: ServiceCategoryRow[] = initData?.cats ?? [];
   const addresses: CustomerAddressRow[] = initData?.addrs ?? [];
 
+  const draftHydratedRef = useRef(false);
+
   // Restore saved draft or default selections once initData arrives
   useEffect(() => {
-    if (!initData) return;
+    if (!initData || draftHydratedRef.current) return;
+    draftHydratedRef.current = true;
     let active = true;
     Promise.resolve().then(() => {
       if (!active) return;
@@ -127,9 +131,9 @@ export default function CreateBookingWizardScreen() {
           if (d.stateName) setStateName(d.stateName);
           if (d.pinCode) setPinCode(d.pinCode);
           if (d.selectedSlot) setSelectedSlot(d.selectedSlot);
-          if (d.selectedDateIso) {
-            const parsedDate = new Date(d.selectedDateIso);
-            if (!Number.isNaN(parsedDate.getTime())) setSelectedDate(parsedDate);
+          if (typeof d.selectedDateIso === 'string') {
+            const parsedDate = parseIstDateKey(d.selectedDateIso);
+            if (parsedDate) setSelectedDate(parsedDate);
           }
           if (typeof d.preferredWorkerId === 'string' || d.preferredWorkerId === null) {
             setPreferredWorkerId(d.preferredWorkerId);
@@ -141,25 +145,25 @@ export default function CreateBookingWizardScreen() {
           // ignore malformed draft
         }
       }
-      if (!categoryId && initData.cats[0]) {
-        setCategoryId(initData.cats[0].id);
+      if (initData.cats[0]) {
+        const defaultCatId = initData.cats[0].id;
+        setCategoryId((prev) => prev || defaultCatId);
       }
-      if (!selectedAddressId) {
-        if (initData.addrs[0]) {
-          setSelectedAddressId(initData.addrs[0].id);
-        } else {
-          setUseManualAddress(true);
-        }
+      if (initData.addrs[0]) {
+        const defaultAddrId = initData.addrs[0].id;
+        setSelectedAddressId((prev) => prev ?? defaultAddrId);
+      } else {
+        setUseManualAddress(true);
       }
     });
     return () => {
       active = false;
     };
-  }, [initData, params.categoryId, params.preferredWorkerId, categoryId, selectedAddressId]);
+  }, [initData, params.categoryId, params.preferredWorkerId]);
 
   // Persist booking progress continuously so restarting mid-flow preserves inputs
   useEffect(() => {
-    if (createdRequest) return;
+    if (!initData || !draftHydratedRef.current || createdRequest) return;
     const draft = {
       step,
       idempotencyKey,
@@ -174,7 +178,7 @@ export default function CreateBookingWizardScreen() {
       city,
       stateName,
       pinCode,
-      selectedDateIso: selectedDate.toISOString().slice(0, 10),
+      selectedDateIso: getIstDateKey(selectedDate),
       selectedSlot,
       preferredWorkerId,
     };
@@ -185,6 +189,7 @@ export default function CreateBookingWizardScreen() {
     city,
     createdRequest,
     idempotencyKey,
+    initData,
     landmark,
     localPhotoUris,
     locality,
@@ -291,7 +296,7 @@ export default function CreateBookingWizardScreen() {
         uploadedPaths.push(path);
       }
 
-      const isoDate = selectedDate.toISOString().slice(0, 10);
+      const isoDate = getIstDateKey(selectedDate);
       const req = await createServiceRequest({
         idempotencyKey,
         categoryId,
@@ -566,11 +571,8 @@ export default function CreateBookingWizardScreen() {
                 { label: 'Tomorrow', offset: 1 },
                 { label: '+2 Days', offset: 2 },
               ].map((opt) => {
-                const candidate = new Date();
-                candidate.setDate(candidate.getDate() + opt.offset);
-                const isSelected =
-                  selectedDate.toISOString().slice(0, 10) ===
-                  candidate.toISOString().slice(0, 10);
+                const candidate = getIstOffsetDate(opt.offset);
+                const isSelected = getIstDateKey(selectedDate) === getIstDateKey(candidate);
                 return (
                   <Pressable
                     key={opt.label}
@@ -592,11 +594,7 @@ export default function CreateBookingWizardScreen() {
               })}
             </View>
             <Button
-              title={`Date: ${selectedDate.toLocaleDateString('en-IN', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric',
-              })}`}
+              title={`Date: ${formatIstDate(getIstDateKey(selectedDate))}`}
               variant="outline"
               onPress={() => setShowDatePicker(true)}
               leftIcon={<Ionicons name="calendar-outline" size={18} color={Colors.primary} />}
@@ -606,7 +604,7 @@ export default function CreateBookingWizardScreen() {
               <DateTimePicker
                 value={selectedDate}
                 mode="date"
-                minimumDate={new Date()}
+                minimumDate={getIstOffsetDate(0)}
                 onChange={(_evt, d) => {
                   setShowDatePicker(Platform.OS === 'ios');
                   if (d) setSelectedDate(d);

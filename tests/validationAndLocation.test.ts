@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatIstDate, t } from '@/domain/i18n';
+import {
+  formatIstDate,
+  getIstDateKey,
+  getIstOffsetDate,
+  parseIstDateKey,
+  t,
+} from '@/domain/i18n';
 import {
   calculateDistanceKm,
   formatDistanceLabel,
@@ -109,6 +115,17 @@ describe('India-first Validation & Location Matching', () => {
     expect(t('appName', 'en')).toBe('Workdo');
     expect(t('customerHomeHeading', 'hi')).toContain('प्रोफेशनल');
     expect(formatIstDate('2026-12-07T10:00:00Z')).toContain('2026');
+    expect(formatIstDate('2026-12-08')).toContain('08');
+  });
+
+  it('computes exact Asia/Kolkata IST calendar date keys across midnight UTC boundaries', () => {
+    expect(getIstDateKey('2026-12-07T18:29:59Z')).toBe('2026-12-07');
+    expect(getIstDateKey('2026-12-07T18:30:00Z')).toBe('2026-12-08');
+    expect(getIstDateKey('2026-12-07T20:15:00Z')).toBe('2026-12-08');
+    const dec31 = parseIstDateKey('2026-12-31');
+    expect(dec31).not.toBeNull();
+    expect(getIstDateKey(dec31!)).toBe('2026-12-31');
+    expect(getIstDateKey(getIstOffsetDate(1, dec31!))).toBe('2027-01-01');
   });
 });
 

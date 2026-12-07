@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookingProgressStepper } from '@/components/domain/BookingProgressStepper';
@@ -21,7 +21,7 @@ import {
   isActiveBookingStatus,
   PAYMENT_STATUS_META,
 } from '@/domain/bookingStateMachine';
-import { formatIstDate, formatIstDateTime } from '@/domain/i18n';
+import { formatIstDate, formatIstDateTime, getIstDateKey, getIstOffsetDate } from '@/domain/i18n';
 import { formatInrFromPaise, rupeesToPaise } from '@/domain/pricing';
 import { createIdempotencyKey } from '@/domain/validation';
 import { useAsyncResource } from '@/hooks/useAsyncResource';
@@ -68,7 +68,7 @@ export default function BookingDetailsScreen() {
   const [cancelReason, setCancelReason] = useState('');
 
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
-  const [rescheduleDate, setRescheduleDate] = useState(new Date());
+  const [rescheduleDate, setRescheduleDate] = useState(() => getIstOffsetDate(0));
   const [showRescheduleDatePicker, setShowRescheduleDatePicker] = useState(false);
   const [rescheduleSlot, setRescheduleSlot] = useState(RESCHEDULE_SLOTS[1]);
 
@@ -95,6 +95,15 @@ export default function BookingDetailsScreen() {
     tone: 'success' | 'error';
     text: string;
   } | null>(null);
+  const payCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (payCloseTimerRef.current) {
+        clearTimeout(payCloseTimerRef.current);
+      }
+    };
+  }, []);
 
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
@@ -178,7 +187,7 @@ export default function BookingDetailsScreen() {
   const handleReschedule = async () => {
     setActing(true);
     try {
-      const isoDate = rescheduleDate.toISOString().slice(0, 10);
+      const isoDate = getIstDateKey(rescheduleDate);
       await transitionBookingStatus(booking.id, 'CONFIRMED', {
         note: `Rescheduled to ${isoDate} (${rescheduleSlot})`,
         rescheduleDate: isoDate,
@@ -196,8 +205,14 @@ export default function BookingDetailsScreen() {
   };
 
   const handleOpenPayment = async () => {
+    if (payCloseTimerRef.current) {
+      clearTimeout(payCloseTimerRef.current);
+      payCloseTimerRef.current = null;
+    }
     setPaying(true);
     setPaymentOutcomeMessage(null);
+    setLivePaymentId('');
+    setLiveSignature('');
     try {
       const res = await createPaymentOrder(
         booking.id,
@@ -244,7 +259,13 @@ export default function BookingDetailsScreen() {
               : 'Payment verified successfully.',
         });
         await reload(false);
-        setTimeout(() => setPayModalOpen(false), 900);
+        if (payCloseTimerRef.current) {
+          clearTimeout(payCloseTimerRef.current);
+        }
+        payCloseTimerRef.current = setTimeout(() => {
+          setPayModalOpen(false);
+          payCloseTimerRef.current = null;
+        }, 900);
       } else {
         triggerHaptic('error');
         setPaymentOutcomeMessage({
@@ -656,10 +677,8 @@ export default function BookingDetailsScreen() {
             { label: 'Tomorrow', offset: 1 },
             { label: '+2 Days', offset: 2 },
           ].map((opt) => {
-            const d = new Date();
-            d.setDate(d.getDate() + opt.offset);
-            const active =
-              rescheduleDate.toISOString().slice(0, 10) === d.toISOString().slice(0, 10);
+            const d = getIstOffsetDate(opt.offset);
+            const active = getIstDateKey(rescheduleDate) === getIstDateKey(d);
             return (
               <Pressable
                 key={opt.label}
@@ -674,11 +693,7 @@ export default function BookingDetailsScreen() {
           })}
         </View>
         <Button
-          title={`Date: ${rescheduleDate.toLocaleDateString('en-IN', {
-            day: '2-digit',
-            month: 'short',
-            year: 'numeric',
-          })}`}
+          title={`Date: ${formatIstDate(getIstDateKey(rescheduleDate))}`}
           variant="outline"
           compact
           onPress={() => setShowRescheduleDatePicker(true)}
@@ -687,7 +702,7 @@ export default function BookingDetailsScreen() {
           <DateTimePicker
             value={rescheduleDate}
             mode="date"
-            minimumDate={new Date()}
+            minimumDate={getIstOffsetDate(0)}
             onChange={(_e, d) => {
               setShowRescheduleDatePicker(Platform.OS === 'ios');
               if (d) setRescheduleDate(d);

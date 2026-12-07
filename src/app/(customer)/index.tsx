@@ -79,12 +79,6 @@ export default function CustomerHomeScreen() {
 
   const { data, loading, refreshing, error, reload } = useAsyncResource(fetcher, isConfigured);
 
-  useEffect(() => {
-    if (isConfigured) {
-      reload(false);
-    }
-  }, [isConfigured, reload, selectedLocation.city, selectedLocation.pinCode]);
-
   const uid = session?.user?.id;
   useEffect(() => {
     if (!isConfigured || !uid) return;

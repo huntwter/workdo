@@ -32,9 +32,45 @@ Deno.serve(async (req: Request) => {
       if (existingOrder.customer_id !== user.id || existingOrder.booking_id !== bookingId) {
         throw new HttpError(409, 'Idempotency key belongs to a different payment request');
       }
+      if (existingOrder.status === 'paid') {
+        throw new HttpError(409, 'Payment order has already been paid');
+      }
+      const { data: bookingRow } = await admin
+        .from('bookings')
+        .select('payment_status, booking_number')
+        .eq('id', bookingId)
+        .maybeSingle();
+      if (bookingRow?.payment_status === 'paid') {
+        throw new HttpError(409, 'Booking is already paid');
+      }
+
+      const existingIsLive = existingOrder.mode === 'live';
+      const meta = (existingOrder.metadata_json ?? {}) as Record<string, unknown>;
+      const keyId =
+        (typeof meta.keyId === 'string' && meta.keyId) ||
+        Deno.env.get('RAZORPAY_KEY_ID')?.trim() ||
+        undefined;
+
       return jsonResponse({
         order: existingOrder,
-        liveConfigured: existingOrder.mode === 'live',
+        liveConfigured: existingIsLive,
+        checkoutConfig: existingIsLive
+          ? {
+              provider: 'razorpay',
+              keyId,
+              orderId: existingOrder.provider_order_id,
+              amountPaise: existingOrder.amount_paise,
+              currency: existingOrder.currency ?? 'INR',
+              name: 'Workdo',
+              description: `Payment for booking ${existingOrder.receipt ?? bookingRow?.booking_number ?? bookingId}`,
+            }
+          : {
+              provider: 'sandbox',
+              orderId: existingOrder.provider_order_id,
+              amountPaise: existingOrder.amount_paise,
+              currency: existingOrder.currency ?? 'INR',
+              notice: 'Live Razorpay merchant keys are unconfigured. Sandbox test verification active.',
+            },
       });
     }
 

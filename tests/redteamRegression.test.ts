@@ -29,19 +29,23 @@ describe('Red-Team Security & Concurrency Regression Suite', () => {
     // 4. Exact photo object scoping in storage policy
     expect(mig8).toContain('name = ANY(sr.photo_urls)');
 
-    // 5. Cross-category/worker service validation & scoped idempotency
+    // 5. Cross-category/worker service validation, post-payment additional work lock & scoped idempotency
     expect(mig8).toContain('v_existing.customer_id <> v_uid');
     expect(mig8).toContain('category_id = p_category_id');
     expect(mig8).toContain('Line items cannot be negative');
+    expect(mig8).toContain('CREATE OR REPLACE FUNCTION public.respond_to_quote');
+    expect(mig8).toContain("v_booking.payment_status IN ('paid', 'partially_refunded', 'refunded')");
   });
 
-  it('prevents cross-user idempotency key theft and double payments in Edge Functions', () => {
+  it('prevents cross-user idempotency key theft, double payments, and webhook FK bugs in Edge Functions', () => {
     const createOrderFn = fs.readFileSync(
       path.join(ROOT, 'supabase/functions/payment-create-order/index.ts'),
       'utf8'
     );
     expect(createOrderFn).toContain('existingOrder.customer_id !== user.id');
     expect(createOrderFn).toContain('existingOrder.booking_id !== bookingId');
+    expect(createOrderFn).toContain("existingOrder.status === 'paid'");
+    expect(createOrderFn).toContain('checkoutConfig: existingIsLive');
 
     const verifyFn = fs.readFileSync(
       path.join(ROOT, 'supabase/functions/payment-verify/index.ts'),
@@ -57,6 +61,9 @@ describe('Red-Team Security & Concurrency Regression Suite', () => {
     );
     expect(webhookFn).toContain('refund.processed');
     expect(webhookFn).toContain('amountPaise === Number(order.amount_paise)');
+    expect(webhookFn).toContain('requested_by: bookingRow.customer_id');
+    expect(webhookFn).not.toContain('requested_by: tx.booking_id');
+    expect(webhookFn).not.toContain('.catch(() => {})');
 
     const notifyFn = fs.readFileSync(
       path.join(ROOT, 'supabase/functions/send-notification/index.ts'),
@@ -72,6 +79,18 @@ describe('Red-Team Security & Concurrency Regression Suite', () => {
     expect(adminFn).toContain('Worker document record not found');
     expect(adminFn).toContain('!Number.isInteger(refundPaise)');
     expect(adminFn).toContain('refundPaise < 0');
+  });
+
+  it('avoids raw UTC date slicing in booking/worker flows', () => {
+    for (const relPath of [
+      'src/app/booking/create.tsx',
+      'src/app/booking/[id].tsx',
+      'src/app/(worker)/index.tsx',
+    ]) {
+      const content = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+      expect(content).not.toContain('.toISOString().slice(0, 10)');
+      expect(content).toContain('getIstDateKey');
+    }
   });
 
   it('blocks unnecessary microphone & background location permissions in Android config', () => {

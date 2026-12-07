@@ -12,6 +12,7 @@ import { Screen } from '@/components/ui/Screen';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { AppText } from '@/components/ui/Typography';
 import { isActiveBookingStatus } from '@/domain/bookingStateMachine';
+import { getIstDateKey } from '@/domain/i18n';
 import { formatInrFromPaise } from '@/domain/pricing';
 import { useAsyncResource } from '@/hooks/useAsyncResource';
 import { useAuth } from '@/providers/AuthProvider';
@@ -80,9 +81,9 @@ export default function WorkerHomeScreen() {
 
   const activeJobs = bookings.filter((b) => isActiveBookingStatus(b.status));
   const upcomingJobs = bookings.filter((b) => b.status === 'CONFIRMED');
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIstKey = getIstDateKey();
   const todayEarningsPaise = settlements
-    .filter((s) => s.created_at.slice(0, 10) === todayIso)
+    .filter((s) => getIstDateKey(s.created_at) === todayIstKey)
     .reduce((acc, s) => acc + s.net_payable_paise, 0);
   const totalEarningsPaise = settlements.reduce((acc, s) => acc + s.net_payable_paise, 0);
   const pendingSettlementPaise = settlements
