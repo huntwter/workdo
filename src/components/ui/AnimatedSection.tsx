@@ -21,3 +21,4 @@ export function AnimatedSection({
     </Animated.View>
   );
 }
+

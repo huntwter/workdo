@@ -73,3 +73,4 @@ describe('Booking Engine State Machine', () => {
     expect(getAllowedNextTransitions('CANCELLED', 'admin')).toHaveLength(0);
   });
 });
+

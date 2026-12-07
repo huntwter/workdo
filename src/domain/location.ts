@@ -62,3 +62,4 @@ export function formatDistanceLabel(distanceKm: number | null): string {
   if (distanceKm < 1) return `${Math.max(100, Math.round(distanceKm * 1000))} m away`;
   return `${distanceKm.toFixed(1)} km away`;
 }
+

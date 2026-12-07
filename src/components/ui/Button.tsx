@@ -53,12 +53,12 @@ export function Button({
 
   const handlePressIn = () => {
     if (isDisabled || reducedMotion) return;
-    scale.value = withSpring(0.975, MotionTokens.springs.press);
+    scale.set(withSpring(0.975, MotionTokens.springs.press));
   };
 
   const handlePressOut = () => {
     if (reducedMotion) return;
-    scale.value = withSpring(1, MotionTokens.springs.press);
+    scale.set(withSpring(1, MotionTokens.springs.press));
   };
 
   const handlePress = () => {

@@ -1,13 +1,13 @@
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { StyleSheet, Switch, View } from 'react-native';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Screen } from '@/components/ui/Screen';
-import { StatusBadge } from '@/components/ui/StatusBadge';
 import { AppText } from '@/components/ui/Typography';
 import { formatIstDateTime } from '@/domain/i18n';
+import { useAsyncResource } from '@/hooks/useAsyncResource';
 import { useAuth } from '@/providers/AuthProvider';
 import { useToast } from '@/providers/ToastProvider';
 import {
@@ -17,47 +17,33 @@ import {
 } from '@/services/admin';
 import { fetchServiceAreas, fetchServiceCategories } from '@/services/marketplace';
 import { Colors, Spacing } from '@/theme/tokens';
-import type { AdminAuditLogRow, ServiceAreaRow, ServiceCategoryRow } from '@/types/database';
 
 export default function AdminSettingsScreen() {
   const router = useRouter();
   const { isConfigured, switchAppMode, signOut } = useAuth();
   const { showToast } = useToast();
 
-  const [categories, setCategories] = useState<ServiceCategoryRow[]>([]);
-  const [areas, setAreas] = useState<ServiceAreaRow[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AdminAuditLogRow[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
-
-  // Add City form
   const [newCity, setNewCity] = useState('');
   const [newState, setNewState] = useState('');
   const [newArea, setNewArea] = useState('');
   const [newPinPrefix, setNewPinPrefix] = useState('');
 
-  // Add Category form
   const [newCatName, setNewCatName] = useState('');
   const [newCatSlug, setNewCatSlug] = useState('');
 
-  const load = useCallback(async () => {
-    if (!isConfigured) return;
-    try {
-      const [cats, ars, logs] = await Promise.all([
-        fetchServiceCategories(),
-        fetchServiceAreas(),
-        fetchAdminAuditLogs(),
-      ]);
-      setCategories(cats);
-      setAreas(ars);
-      setAuditLogs(logs);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [isConfigured]);
+  const fetcher = useCallback(async () => {
+    const [cats, ars, logs] = await Promise.all([
+      fetchServiceCategories(),
+      fetchServiceAreas(),
+      fetchAdminAuditLogs(),
+    ]);
+    return { cats, ars, logs };
+  }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { data, refreshing, reload } = useAsyncResource(fetcher, isConfigured);
+  const categories = data?.cats ?? [];
+  const areas = data?.ars ?? [];
+  const auditLogs = data?.logs ?? [];
 
   const handleAddCity = async () => {
     if (!newCity.trim() || !newState.trim() || !newPinPrefix.trim()) {
@@ -80,7 +66,7 @@ export default function AdminSettingsScreen() {
       setNewArea('');
       setNewPinPrefix('');
       showToast('City service area saved', 'success');
-      await load();
+      await reload(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to save city', 'error');
     }
@@ -106,30 +92,44 @@ export default function AdminSettingsScreen() {
       setNewCatName('');
       setNewCatSlug('');
       showToast('Service category saved', 'success');
-      await load();
+      await reload(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to add category', 'error');
     }
   };
 
   return (
-    <Screen
-      keyboardAware
-      refreshing={refreshing}
-      onRefresh={() => {
-        setRefreshing(true);
-        load();
-      }}
-    >
+    <Screen keyboardAware refreshing={refreshing} onRefresh={() => reload(true)}>
       <AppText variant="h1">Catalog, Cities & Audit Logs</AppText>
 
       <Card style={styles.card}>
         <AppText variant="h3">Service Categories ({categories.length})</AppText>
-        <View style={styles.tagsWrap}>
-          {categories.map((c) => (
-            <StatusBadge key={c.id} label={c.name} tone="info" />
-          ))}
-        </View>
+        {categories.map((c) => (
+          <View key={c.id} style={styles.rowBetween}>
+            <AppText variant="bodyMedium">{c.name}</AppText>
+            <Switch
+              value={c.is_active}
+              onValueChange={(nextVal) =>
+                adminUpsertCategory({
+                  id: c.id,
+                  slug: c.slug,
+                  name: c.name,
+                  iconName: c.icon_name,
+                  description: c.description,
+                  defaultPricingType: c.default_pricing_type,
+                  baseVisitFeePaise: c.base_visit_fee_paise,
+                  startingPricePaise: c.starting_price_paise,
+                  isPopular: c.is_popular,
+                  isActive: nextVal,
+                })
+                  .then(() => reload(false))
+                  .catch((e) => showToast(e.message, 'error'))
+              }
+              trackColor={{ false: Colors.borderStrong, true: Colors.primaryBorder }}
+              thumbColor={c.is_active ? Colors.primary : '#FFFFFF'}
+            />
+          </View>
+        ))}
         <Input
           label="New Category Name"
           placeholder="e.g. Solar Technician"
@@ -150,12 +150,34 @@ export default function AdminSettingsScreen() {
         <AppText variant="h3">Supported Cities ({areas.length})</AppText>
         {areas.map((a) => (
           <View key={a.id} style={styles.rowBetween}>
-            <AppText variant="bodyMedium">
-              {a.city}, {a.state}
-            </AppText>
-            <AppText variant="caption" color={Colors.textSecondary}>
-              PIN {a.pin_code_prefix}xxx • {a.radius_km} km
-            </AppText>
+            <View>
+              <AppText variant="bodyMedium">
+                {a.city}, {a.state}
+              </AppText>
+              <AppText variant="caption" color={Colors.textSecondary}>
+                PIN {a.pin_code_prefix}xxx • {a.radius_km} km
+              </AppText>
+            </View>
+            <Switch
+              value={a.is_active}
+              onValueChange={(nextVal) =>
+                adminUpsertServiceArea({
+                  id: a.id,
+                  city: a.city,
+                  state: a.state,
+                  areaName: a.area_name,
+                  pinCodePrefix: a.pin_code_prefix,
+                  centerLat: a.center_lat,
+                  centerLng: a.center_lng,
+                  radiusKm: a.radius_km,
+                  isActive: nextVal,
+                })
+                  .then(() => reload(false))
+                  .catch((e) => showToast(e.message, 'error'))
+              }
+              trackColor={{ false: Colors.borderStrong, true: Colors.primaryBorder }}
+              thumbColor={a.is_active ? Colors.primary : '#FFFFFF'}
+            />
           </View>
         ))}
         <Input label="City" value={newCity} onChangeText={setNewCity} placeholder="Jaipur" />
@@ -202,7 +224,6 @@ export default function AdminSettingsScreen() {
 
 const styles = StyleSheet.create({
   card: { gap: Spacing.md },
-  tagsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
   rowBetween: {
     flexDirection: 'row',
     justifyContent: 'space-between',

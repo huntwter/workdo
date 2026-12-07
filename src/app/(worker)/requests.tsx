@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   FlatList,
+  Image,
   Modal,
   Pressable,
   RefreshControl,
@@ -30,6 +31,7 @@ import { useAuth } from '@/providers/AuthProvider';
 import { usePreferences } from '@/providers/PreferencesProvider';
 import { useToast } from '@/providers/ToastProvider';
 import { subscribeToUserMarketplaceRealtime } from '@/services/chat';
+import { getSignedBookingPhotoUrls } from '@/services/marketplace';
 import {
   acceptFixedServiceRequest,
   fetchWorkerIncomingRequests,
@@ -47,6 +49,7 @@ export default function WorkerRequestsScreen() {
   const { showToast } = useToast();
 
   const [actingId, setActingId] = useState<string | null>(null);
+  const [photoUrlsByReq, setPhotoUrlsByReq] = useState<Record<string, string[]>>({});
 
   const [quoteTarget, setQuoteTarget] = useState<ServiceRequestRow | null>(null);
   const [visitFeeRs, setVisitFeeRs] = useState('149');
@@ -187,6 +190,30 @@ export default function WorkerRequestsScreen() {
 
             <AppText variant="body">{req.problem_description}</AppText>
 
+            {req.photo_urls && req.photo_urls.length > 0 ? (
+              photoUrlsByReq[req.id] ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
+                  {photoUrlsByReq[req.id].map((uri) => (
+                    <Image
+                      key={uri}
+                      source={{ uri }}
+                      style={{ width: 76, height: 76, borderRadius: Radius.md, backgroundColor: Colors.surfaceMuted }}
+                    />
+                  ))}
+                </ScrollView>
+              ) : (
+                <Button
+                  title={`View ${req.photo_urls.length} Problem Photo(s)`}
+                  variant="ghost"
+                  compact
+                  onPress={async () => {
+                    const signed = await getSignedBookingPhotoUrls(req.photo_urls);
+                    setPhotoUrlsByReq((prev) => ({ ...prev, [req.id]: signed }));
+                  }}
+                />
+              )
+            ) : null}
+
             {req.pricing_type === 'fixed' && req.quoted_fixed_paise ? (
               <AppText variant="h3" color={Colors.primary}>
                 Fixed Payout Base: {formatInrFromPaise(req.quoted_fixed_paise)}
@@ -203,6 +230,7 @@ export default function WorkerRequestsScreen() {
                 variant="secondary"
                 compact
                 loading={actingId === req.id}
+                disabled={actingId === req.id}
                 onPress={() => handleReject(req)}
                 style={{ flex: 1 }}
               />
@@ -212,6 +240,7 @@ export default function WorkerRequestsScreen() {
                   compact
                   haptic="success"
                   loading={actingId === req.id}
+                  disabled={actingId === req.id}
                   onPress={() => handleAcceptFixed(req)}
                   style={{ flex: 2 }}
                 />
@@ -219,6 +248,7 @@ export default function WorkerRequestsScreen() {
                 <Button
                   title="Send Quotation"
                   compact
+                  disabled={actingId === req.id}
                   onPress={() => {
                     setQuoteTarget(req);
                     setProposedSlot(req.preferred_slot);

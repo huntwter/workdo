@@ -17,8 +17,36 @@ Deno.serve(async (req: Request) => {
     const action = String(body?.action ?? 'dispatch_user_queued');
 
     if (action === 'dispatch_user_queued') {
-      // Dispatches queued notifications for a specific user (or current user if non-admin)
+      // Dispatches queued notifications ONLY for self, admin, or active booking/request counterparty
       const targetUserId = String(body?.targetUserId ?? user.id);
+
+      if (targetUserId !== user.id) {
+        const { data: adminRole } = await admin
+          .from('user_roles')
+          .select('role')
+          .eq('user_id', user.id)
+          .eq('role', 'admin')
+          .maybeSingle();
+
+        if (!adminRole) {
+          const [{ count: sharedBooking }, { count: sharedReq }] = await Promise.all([
+            admin
+              .from('bookings')
+              .select('id', { count: 'exact', head: true })
+              .or(
+                `and(customer_id.eq.${user.id},worker_id.eq.${targetUserId}),and(worker_id.eq.${user.id},customer_id.eq.${targetUserId})`
+              ),
+            admin
+              .from('service_requests')
+              .select('id', { count: 'exact', head: true })
+              .eq('customer_id', user.id)
+              .contains('matched_worker_ids', [targetUserId]),
+          ]);
+          if ((sharedBooking ?? 0) === 0 && (sharedReq ?? 0) === 0) {
+            throw new HttpError(403, 'Not authorized to dispatch notifications for this user');
+          }
+        }
+      }
 
       const { data: queued } = await admin
         .from('notifications')

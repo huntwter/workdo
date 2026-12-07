@@ -91,8 +91,18 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'get_worker_document_url') {
-      const storagePath = String(body?.storagePath ?? '');
-      if (!storagePath) throw new HttpError(400, 'storagePath required');
+      const storagePath = String(body?.storagePath ?? '').trim();
+      if (!storagePath || storagePath.includes('..')) {
+        throw new HttpError(400, 'Valid storagePath required');
+      }
+      const { data: docRow } = await admin
+        .from('worker_documents')
+        .select('id')
+        .eq('storage_path', storagePath)
+        .maybeSingle();
+      if (!docRow) {
+        throw new HttpError(404, 'Worker document record not found');
+      }
       const { data, error } = await admin.storage
         .from('worker-documents')
         .createSignedUrl(storagePath, 120);
@@ -216,7 +226,9 @@ Deno.serve(async (req: Request) => {
       if (
         !disputeId ||
         !['resolved_customer', 'resolved_worker', 'resolved_split', 'closed'].includes(resolutionStatus) ||
-        !['COMPLETED', 'CANCELLED'].includes(targetBookingStatus)
+        !['COMPLETED', 'CANCELLED'].includes(targetBookingStatus) ||
+        !Number.isInteger(refundPaise) ||
+        refundPaise < 0
       ) {
         throw new HttpError(400, 'Invalid dispute resolution parameters');
       }
@@ -246,8 +258,27 @@ Deno.serve(async (req: Request) => {
       if (booking && booking.status === 'DISPUTED') {
         await admin
           .from('bookings')
-          .update({ status: targetBookingStatus })
+          .update({
+            status: targetBookingStatus,
+            completion_confirmed_at:
+              targetBookingStatus === 'COMPLETED' ? new Date().toISOString() : booking.completion_confirmed_at,
+            completion_confirmed_by:
+              targetBookingStatus === 'COMPLETED' ? adminUser.id : booking.completion_confirmed_by,
+          })
           .eq('id', booking.id);
+        if (targetBookingStatus === 'COMPLETED') {
+          const { data: wp } = await admin
+            .from('worker_profiles')
+            .select('total_completed_jobs')
+            .eq('user_id', booking.worker_id)
+            .single();
+          if (wp) {
+            await admin
+              .from('worker_profiles')
+              .update({ total_completed_jobs: (wp.total_completed_jobs ?? 0) + 1 })
+              .eq('user_id', booking.worker_id);
+          }
+        }
         await admin.from('booking_events').insert({
           booking_id: booking.id,
           previous_status: 'DISPUTED',
@@ -317,15 +348,23 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'upsert_service_area') {
+      const pinPrefix = String(body?.pinCodePrefix ?? '').trim();
+      const radiusKm = Number(body?.radiusKm ?? 25);
+      if (!/^[1-9][0-9]{2,5}$/.test(pinPrefix)) {
+        throw new HttpError(400, 'pinCodePrefix must be 3-6 digits starting with 1-9');
+      }
+      if (!Number.isInteger(radiusKm) || radiusKm < 1 || radiusKm > 150) {
+        throw new HttpError(400, 'radiusKm must be between 1 and 150');
+      }
       const payload = {
         id: body?.id || undefined,
         city: String(body?.city ?? '').trim(),
         state: String(body?.state ?? '').trim(),
         area_name: String(body?.areaName ?? '').trim(),
-        pin_code_prefix: String(body?.pinCodePrefix ?? '').trim(),
+        pin_code_prefix: pinPrefix,
         center_lat: Number(body?.centerLat ?? 12.9716),
         center_lng: Number(body?.centerLng ?? 77.5946),
-        radius_km: Number(body?.radiusKm ?? 25),
+        radius_km: radiusKm,
         is_active: body?.isActive !== false,
       };
       const { data: area, error } = await admin

@@ -21,7 +21,7 @@ Deno.serve(async (req: Request) => {
       throw new HttpError(400, 'bookingId and idempotencyKey are required');
     }
 
-    // Idempotency: return previously created active order
+    // Scoped idempotency: belong strictly to this customer and booking
     const { data: existingOrder } = await admin
       .from('payment_orders')
       .select('*')
@@ -29,6 +29,9 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (existingOrder) {
+      if (existingOrder.customer_id !== user.id || existingOrder.booking_id !== bookingId) {
+        throw new HttpError(409, 'Idempotency key belongs to a different payment request');
+      }
       return jsonResponse({
         order: existingOrder,
         liveConfigured: existingOrder.mode === 'live',
@@ -176,3 +179,4 @@ Deno.serve(async (req: Request) => {
     return handleEdgeError(err);
   }
 });
+

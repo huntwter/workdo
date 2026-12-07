@@ -10,61 +10,49 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { AppText } from '@/components/ui/Typography';
 import { formatIstDateTime } from '@/domain/i18n';
 import { bpsToPercentLabel, formatInrFromPaise } from '@/domain/pricing';
+import { useAsyncResource } from '@/hooks/useAsyncResource';
 import { useAuth } from '@/providers/AuthProvider';
 import { useToast } from '@/providers/ToastProvider';
 import {
+  adminReconcilePayments,
   adminSettleWorkerPayout,
   adminUpdateFeeConfig,
   fetchAdminFinanceData,
+  type ReconciliationReport,
 } from '@/services/admin';
 import { Colors, Spacing } from '@/theme/tokens';
-import type {
-  PaymentTransactionRow,
-  PlatformFeeConfigRow,
-  WorkerSettlementRow,
-} from '@/types/database';
+import type { WorkerSettlementRow } from '@/types/database';
 
 export default function AdminFinanceScreen() {
   const { isConfigured } = useAuth();
   const { showToast } = useToast();
 
-  const [transactions, setTransactions] = useState<PaymentTransactionRow[]>([]);
-  const [settlements, setSettlements] = useState<WorkerSettlementRow[]>([]);
-  const [feeConfigs, setFeeConfigs] = useState<PlatformFeeConfigRow[]>([]);
   const [commissionPctInput, setCommissionPctInput] = useState('8');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
   const [settlingTarget, setSettlingTarget] = useState<WorkerSettlementRow | null>(null);
   const [payoutRef, setPayoutRef] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmFeeOpen, setConfirmFeeOpen] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
+  const [reconciliation, setReconciliation] = useState<ReconciliationReport | null>(null);
 
-  const load = useCallback(async () => {
-    if (!isConfigured) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const res = await fetchAdminFinanceData();
-      setTransactions(res.transactions);
-      setSettlements(res.settlements);
-      setFeeConfigs(res.feeConfigs);
-      const activeGlobal = res.feeConfigs.find((f) => f.is_active && !f.category_id);
-      if (activeGlobal) {
-        setCommissionPctInput(String(activeGlobal.commission_bps / 100));
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to load finance data', 'error');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [isConfigured, showToast]);
+  const fetcher = useCallback(() => fetchAdminFinanceData(), []);
+  const { data, loading, refreshing, reload } = useAsyncResource(fetcher, isConfigured);
+
+  const transactions = data?.transactions ?? [];
+  const settlements = data?.settlements ?? [];
+  const feeConfigs = data?.feeConfigs ?? [];
+  const activeGlobal = feeConfigs.find((f) => f.is_active && !f.category_id);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!activeGlobal) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setCommissionPctInput(String(activeGlobal.commission_bps / 100));
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeGlobal]);
 
   const handleSaveCommission = async () => {
     const pct = Number(commissionPctInput);
@@ -80,7 +68,7 @@ export default function AdminFinanceScreen() {
       });
       setConfirmFeeOpen(false);
       showToast(`Global Workdo commission updated to ${pct}%`, 'success');
-      await load();
+      await reload(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to update commission', 'error');
     } finally {
@@ -99,7 +87,7 @@ export default function AdminFinanceScreen() {
       setSettlingTarget(null);
       setPayoutRef('');
       showToast('Worker settlement marked settled', 'success');
-      await load();
+      await reload(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Settlement failed', 'error');
     } finally {
@@ -107,16 +95,24 @@ export default function AdminFinanceScreen() {
     }
   };
 
-  const activeGlobal = feeConfigs.find((f) => f.is_active && !f.category_id);
+  const handleRunReconciliation = async () => {
+    setReconciling(true);
+    try {
+      const report = await adminReconcilePayments();
+      setReconciliation(report);
+      showToast(
+        report.healthy ? 'Ledger reconciliation passed!' : 'Discrepancies found in ledger',
+        report.healthy ? 'success' : 'warning'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Reconciliation failed', 'error');
+    } finally {
+      setReconciling(false);
+    }
+  };
 
   return (
-    <Screen
-      refreshing={refreshing}
-      onRefresh={() => {
-        setRefreshing(true);
-        load();
-      }}
-    >
+    <Screen refreshing={refreshing} onRefresh={() => reload(true)}>
       <AppText variant="h1">Finance & Commissions</AppText>
 
       {/* Commission Configuration */}
@@ -137,6 +133,37 @@ export default function AdminFinanceScreen() {
           compact
           onPress={() => setConfirmFeeOpen(true)}
         />
+      </Card>
+
+      {/* Ledger Reconciliation */}
+      <Card style={styles.card}>
+        <View style={styles.rowBetween}>
+          <AppText variant="h3">Payment & Settlement Reconciliation</AppText>
+          <Button
+            title="Run Check"
+            variant="outline"
+            compact
+            loading={reconciling}
+            onPress={handleRunReconciliation}
+          />
+        </View>
+        {reconciliation ? (
+          <View style={{ gap: 4 }}>
+            <StatusBadge
+              label={reconciliation.healthy ? 'LEDGER HEALTHY' : 'MISMATCH DETECTED'}
+              tone={reconciliation.healthy ? 'success' : 'error'}
+            />
+            <AppText variant="caption" color={Colors.textSecondary}>
+              Paid bookings: {reconciliation.paidBookingsCount} • Captured TX:{' '}
+              {reconciliation.capturedTransactionsCount} • Settlements:{' '}
+              {reconciliation.settlementsCount}
+            </AppText>
+          </View>
+        ) : (
+          <AppText variant="caption" color={Colors.textMuted}>
+            Cross-check paid bookings against verified transactions and worker settlements.
+          </AppText>
+        )}
       </Card>
 
       {/* Worker Settlements Queue */}
@@ -167,11 +194,7 @@ export default function AdminFinanceScreen() {
                   Net: {formatInrFromPaise(s.net_payable_paise, true)}
                 </AppText>
                 {s.status === 'pending' || s.status === 'processing' ? (
-                  <Button
-                    title="Mark Settled"
-                    compact
-                    onPress={() => setSettlingTarget(s)}
-                  />
+                  <Button title="Mark Settled" compact onPress={() => setSettlingTarget(s)} />
                 ) : (
                   <AppText variant="caption" color={Colors.textMuted}>
                     Ref: {s.payout_reference ?? 'N/A'}

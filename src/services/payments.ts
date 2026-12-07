@@ -58,3 +58,4 @@ export async function fetchCustomerPaymentHistory(): Promise<
     booking?: { booking_number: string; public_area_label: string };
   })[];
 }
+

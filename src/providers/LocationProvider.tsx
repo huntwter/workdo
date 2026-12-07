@@ -109,3 +109,4 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 export function useUserLocation() {
   return useContext(LocationContext);
 }
+

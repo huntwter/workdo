@@ -106,3 +106,4 @@ export function bpsToPercentLabel(bps: number): string {
   const pct = bps / 100;
   return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(2)}%`;
 }
+

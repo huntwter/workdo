@@ -84,12 +84,7 @@ export async function fetchWorkerPublicProfile(workerId: string): Promise<{
       .select('*')
       .eq('worker_id', workerId)
       .order('day_of_week', { ascending: true }),
-    supabase
-      .from('reviews')
-      .select('*, customer:user_profiles!reviews_customer_id_fkey(full_name, avatar_url)')
-      .eq('worker_id', workerId)
-      .order('created_at', { ascending: false })
-      .limit(20),
+    supabase.rpc('get_worker_public_reviews', { p_worker_id: workerId }),
   ]);
 
   if (workerRes.error) throw new Error(workerRes.error.message);
@@ -97,11 +92,36 @@ export async function fetchWorkerPublicProfile(workerId: string): Promise<{
   if (availRes.error) throw new Error(availRes.error.message);
   if (revRes.error) throw new Error(revRes.error.message);
 
+  const mappedReviews: ReviewRow[] = (
+    (revRes.data ?? []) as {
+      id: string;
+      booking_id: string;
+      worker_id: string;
+      rating: number;
+      comment: string;
+      created_at: string;
+      customer_name: string;
+      customer_avatar_url: string | null;
+    }[]
+  ).map((r) => ({
+    id: r.id,
+    booking_id: r.booking_id,
+    customer_id: '',
+    worker_id: r.worker_id,
+    rating: r.rating,
+    comment: r.comment,
+    created_at: r.created_at,
+    customer: {
+      full_name: r.customer_name,
+      avatar_url: r.customer_avatar_url,
+    },
+  }));
+
   return {
     worker: workerRes.data as WorkerProfileRow,
     services: (svcRes.data ?? []) as (WorkerServiceRow & { category?: ServiceCategoryRow })[],
     availability: (availRes.data ?? []) as WorkerAvailabilityRow[],
-    reviews: (revRes.data ?? []) as ReviewRow[],
+    reviews: mappedReviews,
   };
 }
 
@@ -255,7 +275,7 @@ export async function getSignedBookingPhotoUrls(paths: string[]): Promise<string
     .from('booking-photos')
     .createSignedUrls(paths, 300);
   if (error || !data) return [];
-  return data.map((item) => item.signedUrl).filter(Boolean);
+  return data.map((item) => item.signedUrl).filter((u): u is string => Boolean(u));
 }
 
 export async function fetchCustomerBookings(): Promise<BookingRow[]> {
@@ -280,6 +300,9 @@ export async function fetchCustomerBookings(): Promise<BookingRow[]> {
 export async function fetchBookingDetails(bookingId: string): Promise<{
   booking: BookingRow;
   privateDetails: BookingPrivateDetailsRow | null;
+  customerOtp: string | null;
+  problemDescription: string | null;
+  photoUrls: string[];
   events: BookingEventRow[];
   quotes: WorkerQuoteRow[];
   review: ReviewRow | null;
@@ -287,7 +310,7 @@ export async function fetchBookingDetails(bookingId: string): Promise<{
 }> {
   assertSupabaseConfigured();
 
-  const [bRes, privRes, evtRes, quoteRes, revRes, dispRes] = await Promise.all([
+  const [bRes, privRes, secretRes, evtRes, quoteRes, revRes, dispRes] = await Promise.all([
     supabase
       .from('bookings')
       .select(
@@ -298,6 +321,11 @@ export async function fetchBookingDetails(bookingId: string): Promise<{
     supabase
       .from('booking_private_details')
       .select('*')
+      .eq('booking_id', bookingId)
+      .maybeSingle(),
+    supabase
+      .from('booking_customer_secrets')
+      .select('completion_otp_plain')
       .eq('booking_id', bookingId)
       .maybeSingle(),
     supabase
@@ -321,9 +349,30 @@ export async function fetchBookingDetails(bookingId: string): Promise<{
   if (bRes.error) throw new Error(bRes.error.message);
   if (evtRes.error) throw new Error(evtRes.error.message);
 
+  const bookingRow = bRes.data as BookingRow;
+  let problemDescription: string | null = null;
+  let photoUrls: string[] = [];
+
+  if (bookingRow.request_id) {
+    const { data: reqData } = await supabase
+      .from('service_requests')
+      .select('problem_description, photo_urls')
+      .eq('id', bookingRow.request_id)
+      .maybeSingle();
+    if (reqData) {
+      problemDescription = reqData.problem_description ?? null;
+      photoUrls = await getSignedBookingPhotoUrls(reqData.photo_urls ?? []);
+    }
+  }
+
   return {
-    booking: bRes.data as BookingRow,
+    booking: bookingRow,
     privateDetails: (privRes.data as BookingPrivateDetailsRow | null) ?? null,
+    customerOtp:
+      (secretRes.data as { completion_otp_plain?: string } | null)?.completion_otp_plain ??
+      null,
+    problemDescription,
+    photoUrls,
     events: (evtRes.data ?? []) as BookingEventRow[],
     quotes: (quoteRes.data ?? []) as WorkerQuoteRow[],
     review: (revRes.data as ReviewRow | null) ?? null,

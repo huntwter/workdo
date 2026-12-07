@@ -31,3 +31,4 @@ SELECT NULL, 800, 0, 0, 0, true
 WHERE NOT EXISTS (
   SELECT 1 FROM public.platform_fee_configs WHERE category_id IS NULL AND is_active = true
 );
+

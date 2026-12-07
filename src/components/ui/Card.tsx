@@ -47,12 +47,12 @@ export function Card({
         onPress={onPress}
         onPressIn={() => {
           if (!reducedMotion) {
-            scale.value = withSpring(0.985, MotionTokens.springs.press);
+            scale.set(withSpring(0.985, MotionTokens.springs.press));
           }
         }}
         onPressOut={() => {
           if (!reducedMotion) {
-            scale.value = withSpring(1, MotionTokens.springs.press);
+            scale.set(withSpring(1, MotionTokens.springs.press));
           }
         }}
         style={[...containerStyle, animatedStyle]}

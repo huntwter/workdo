@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmationSheet } from '@/components/ui/ConfirmationSheet';
@@ -10,6 +10,7 @@ import { Screen } from '@/components/ui/Screen';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { AppText } from '@/components/ui/Typography';
 import { formatIstDate } from '@/domain/i18n';
+import { useAsyncResource } from '@/hooks/useAsyncResource';
 import { useAuth } from '@/providers/AuthProvider';
 import { useToast } from '@/providers/ToastProvider';
 import { adminManageUserStatus, fetchAdminUsers } from '@/services/admin';
@@ -20,46 +21,27 @@ export default function AdminUsersScreen() {
   const { isConfigured } = useAuth();
   const { showToast } = useToast();
 
-  const [users, setUsers] = useState<(UserRow & { profile?: UserProfileRow })[]>([]);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
   const [targetUser, setTargetUser] = useState<(UserRow & { profile?: UserProfileRow }) | null>(
     null
   );
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!isConfigured) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const list = await fetchAdminUsers();
-      setUsers(list);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to load users', 'error');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [isConfigured, showToast]);
+  const fetcher = useCallback(() => fetchAdminUsers(), []);
+  const { data, loading, refreshing, reload } = useAsyncResource(fetcher, isConfigured);
+  const users = useMemo(() => data ?? [], [data]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const filtered = users.filter((u) => {
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      (u.profile?.full_name ?? '').toLowerCase().includes(q) ||
-      (u.phone ?? '').toLowerCase().includes(q) ||
-      (u.profile?.email ?? '').toLowerCase().includes(q)
+    if (!q) return users;
+    return users.filter(
+      (u) =>
+        (u.profile?.full_name ?? '').toLowerCase().includes(q) ||
+        (u.phone ?? '').toLowerCase().includes(q) ||
+        (u.profile?.email ?? '').toLowerCase().includes(q)
     );
-  });
+  }, [search, users]);
 
   const handleConfirmToggle = async () => {
     if (!targetUser) return;
@@ -74,7 +56,7 @@ export default function AdminUsersScreen() {
       setTargetUser(null);
       setReason('');
       showToast(`User account set to ${nextStatus}`, 'success');
-      await load();
+      await reload(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Action failed', 'error');
     } finally {
@@ -83,61 +65,70 @@ export default function AdminUsersScreen() {
   };
 
   return (
-    <Screen
-      refreshing={refreshing}
-      onRefresh={() => {
-        setRefreshing(true);
-        load();
-      }}
-    >
-      <AppText variant="h1">Customer & User Accounts</AppText>
-      <Input
-        placeholder="Filter by name, phone, or email..."
-        value={search}
-        onChangeText={setSearch}
-      />
-
-      {loading ? (
-        <LoadingCardSkeleton />
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          icon="people-outline"
-          title="No users found"
-          description="Registered users will appear here."
-        />
-      ) : (
-        <View style={styles.stack}>
-          {filtered.map((u) => (
-            <Card key={u.id} style={styles.card}>
-              <View style={styles.rowBetween}>
-                <View style={{ flex: 1 }}>
-                  <AppText variant="h3">{u.profile?.full_name ?? 'Workdo User'}</AppText>
-                  <AppText variant="caption" color={Colors.textSecondary}>
-                    {u.phone ?? u.profile?.email ?? u.id.slice(0, 8)} • Joined{' '}
-                    {formatIstDate(u.created_at)}
-                  </AppText>
-                </View>
-                <StatusBadge
-                  label={u.account_status.toUpperCase()}
-                  tone={
-                    u.account_status === 'active'
-                      ? 'success'
-                      : u.account_status === 'deletion_requested'
-                      ? 'warning'
-                      : 'error'
-                  }
-                />
+    <Screen scrollable={false} contentStyle={styles.screenBody}>
+      <FlatList
+        data={loading ? [] : filtered}
+        keyExtractor={(u) => u.id}
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          <View style={styles.headerBlock}>
+            <AppText variant="h1">Customer & User Accounts</AppText>
+            <Input
+              placeholder="Filter by name, phone, or email..."
+              value={search}
+              onChangeText={setSearch}
+            />
+          </View>
+        }
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => reload(true)}
+            tintColor={Colors.primary}
+            colors={[Colors.primary]}
+          />
+        }
+        renderItem={({ item: u }) => (
+          <Card style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="h3">{u.profile?.full_name ?? 'Workdo User'}</AppText>
+                <AppText variant="caption" color={Colors.textSecondary}>
+                  {u.phone ?? u.profile?.email ?? u.id.slice(0, 8)} • Joined{' '}
+                  {formatIstDate(u.created_at)}
+                </AppText>
               </View>
-              <Button
-                title={u.account_status === 'suspended' ? 'Reactivate Account' : 'Suspend Account'}
-                variant={u.account_status === 'suspended' ? 'outline' : 'danger'}
-                compact
-                onPress={() => setTargetUser(u)}
+              <StatusBadge
+                label={u.account_status.toUpperCase()}
+                tone={
+                  u.account_status === 'active'
+                    ? 'success'
+                    : u.account_status === 'deletion_requested'
+                    ? 'warning'
+                    : 'error'
+                }
               />
-            </Card>
-          ))}
-        </View>
-      )}
+            </View>
+            <Button
+              title={u.account_status === 'suspended' ? 'Reactivate Account' : 'Suspend Account'}
+              variant={u.account_status === 'suspended' ? 'outline' : 'danger'}
+              compact
+              onPress={() => setTargetUser(u)}
+            />
+          </Card>
+        )}
+        ListEmptyComponent={
+          loading ? (
+            <LoadingCardSkeleton />
+          ) : (
+            <EmptyState
+              icon="people-outline"
+              title="No users found"
+              description="Registered users will appear here."
+            />
+          )
+        }
+      />
 
       <ConfirmationSheet
         visible={Boolean(targetUser)}
@@ -167,7 +158,9 @@ export default function AdminUsersScreen() {
 }
 
 const styles = StyleSheet.create({
-  stack: { gap: Spacing.md },
+  screenBody: { padding: 0 },
+  listContent: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
+  headerBlock: { gap: Spacing.md },
   card: { gap: Spacing.sm },
   rowBetween: {
     flexDirection: 'row',

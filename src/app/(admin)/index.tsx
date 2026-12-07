@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { AnimatedSection } from '@/components/ui/AnimatedSection';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ErrorState } from '@/components/ui/ErrorState';
@@ -8,75 +9,50 @@ import { LoadingCardSkeleton } from '@/components/ui/LoadingSkeleton';
 import { Screen } from '@/components/ui/Screen';
 import { AppText } from '@/components/ui/Typography';
 import { formatInrFromPaise } from '@/domain/pricing';
+import { useAsyncResource } from '@/hooks/useAsyncResource';
 import { useAuth } from '@/providers/AuthProvider';
-import {
-  type AdminOverviewMetrics,
-  fetchAdminOverviewMetrics,
-} from '@/services/admin';
+import { fetchAdminOverviewMetrics } from '@/services/admin';
 import { Colors, Spacing } from '@/theme/tokens';
 
 export default function AdminOverviewScreen() {
   const router = useRouter();
   const { isConfigured, switchAppMode } = useAuth();
-  const [metrics, setMetrics] = useState<AdminOverviewMetrics | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!isConfigured) {
-      setLoading(false);
-      return;
-    }
-    setErrorMsg(null);
-    try {
-      const m = await fetchAdminOverviewMetrics();
-      setMetrics(m);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to load admin metrics');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [isConfigured]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const fetcher = useCallback(() => fetchAdminOverviewMetrics(), []);
+  const { data: metrics, loading, refreshing, error, reload } = useAsyncResource(
+    fetcher,
+    isConfigured
+  );
 
   return (
-    <Screen
-      refreshing={refreshing}
-      onRefresh={() => {
-        setRefreshing(true);
-        load();
-      }}
-    >
-      <View style={styles.header}>
-        <View>
-          <AppText variant="label" color={Colors.primary}>
-            WORKDO ADMIN CONSOLE
-          </AppText>
-          <AppText variant="h1">Marketplace Overview</AppText>
+    <Screen refreshing={refreshing} onRefresh={() => reload(true)}>
+      <AnimatedSection index={0}>
+        <View style={styles.header}>
+          <View>
+            <AppText variant="label" color={Colors.primary}>
+              WORKDO ADMIN CONSOLE
+            </AppText>
+            <AppText variant="h1">Marketplace Overview</AppText>
+          </View>
+          <Button
+            title="Customer View"
+            variant="outline"
+            compact
+            onPress={async () => {
+              await switchAppMode('customer');
+              router.replace('/(customer)');
+            }}
+          />
         </View>
-        <Button
-          title="Customer View"
-          variant="outline"
-          compact
-          onPress={async () => {
-            await switchAppMode('customer');
-            router.replace('/(customer)');
-          }}
-        />
-      </View>
+      </AnimatedSection>
 
-      {errorMsg ? <ErrorState message={errorMsg} onRetry={load} /> : null}
+      {error ? <ErrorState message={error} onRetry={() => reload(true)} /> : null}
 
       {loading ? (
         <LoadingCardSkeleton />
       ) : metrics ? (
         <>
-          <View style={styles.grid}>
+          <AnimatedSection index={1} style={styles.grid}>
             <Card style={styles.tile} onPress={() => router.push('/(admin)/workers')}>
               <AppText variant="caption" color={Colors.textSecondary}>
                 Pending Verifications
@@ -119,33 +95,35 @@ export default function AdminOverviewScreen() {
               </AppText>
               <AppText variant="h1">{metrics.completedBookings}</AppText>
             </Card>
-          </View>
+          </AnimatedSection>
 
-          <Card style={styles.financeCard}>
-            <AppText variant="h3">Actual Financial Totals</AppText>
-            <View style={styles.row}>
-              <AppText variant="body" color={Colors.textSecondary}>
-                Gross Paid Volume
-              </AppText>
-              <AppText variant="h3">{formatInrFromPaise(metrics.grossPaidPaise, true)}</AppText>
-            </View>
-            <View style={styles.row}>
-              <AppText variant="body" color={Colors.textSecondary}>
-                Workdo Commission Earned
-              </AppText>
-              <AppText variant="h3" color={Colors.primary}>
-                {formatInrFromPaise(metrics.totalCommissionPaise, true)}
-              </AppText>
-            </View>
-            <View style={styles.row}>
-              <AppText variant="body" color={Colors.textSecondary}>
-                Pending Worker Settlements
-              </AppText>
-              <AppText variant="h3" color={Colors.warning}>
-                {formatInrFromPaise(metrics.pendingSettlementsPaise, true)}
-              </AppText>
-            </View>
-          </Card>
+          <AnimatedSection index={2}>
+            <Card style={styles.financeCard}>
+              <AppText variant="h3">Actual Financial Totals</AppText>
+              <View style={styles.row}>
+                <AppText variant="body" color={Colors.textSecondary}>
+                  Gross Paid Volume
+                </AppText>
+                <AppText variant="h3">{formatInrFromPaise(metrics.grossPaidPaise, true)}</AppText>
+              </View>
+              <View style={styles.row}>
+                <AppText variant="body" color={Colors.textSecondary}>
+                  Workdo Commission Earned
+                </AppText>
+                <AppText variant="h3" color={Colors.primary}>
+                  {formatInrFromPaise(metrics.totalCommissionPaise, true)}
+                </AppText>
+              </View>
+              <View style={styles.row}>
+                <AppText variant="body" color={Colors.textSecondary}>
+                  Pending Worker Settlements
+                </AppText>
+                <AppText variant="h3" color={Colors.warning}>
+                  {formatInrFromPaise(metrics.pendingSettlementsPaise, true)}
+                </AppText>
+              </View>
+            </Card>
+          </AnimatedSection>
         </>
       ) : null}
     </Screen>

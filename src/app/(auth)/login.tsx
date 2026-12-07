@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -24,6 +24,13 @@ export default function LoginScreen() {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   const handleSendOtp = async () => {
     const normalized = normalizeIndianPhone(phoneInput);
@@ -36,6 +43,7 @@ export default function LoginScreen() {
     try {
       const res = await sendPhoneOtp(normalized);
       setOtpSentTo(res.normalizedPhone);
+      setResendCooldown(30);
       showToast(`OTP sent to ${res.normalizedPhone}`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to send OTP', 'error');
@@ -157,10 +165,25 @@ export default function LoginScreen() {
                   disabled={!isConfigured || otpInput.trim().length < 4}
                 />
                 <Button
-                  title="Resend OTP"
+                  title={
+                    resendCooldown > 0
+                      ? `Resend OTP in ${resendCooldown}s`
+                      : 'Resend OTP'
+                  }
                   variant="ghost"
                   onPress={handleSendOtp}
-                  disabled={loading || !isConfigured}
+                  disabled={loading || !isConfigured || resendCooldown > 0}
+                  compact
+                />
+                <Button
+                  title="Change Mobile Number"
+                  variant="ghost"
+                  onPress={() => {
+                    setOtpSentTo(null);
+                    setOtpInput('');
+                    setResendCooldown(0);
+                  }}
+                  disabled={loading}
                   compact
                 />
               </>
@@ -262,3 +285,4 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 });
+

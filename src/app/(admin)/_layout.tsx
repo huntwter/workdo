@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Screen } from '@/components/ui/Screen';
 import { useAuth } from '@/providers/AuthProvider';
-import { Colors } from '@/theme/tokens';
+import { Colors, DimensionsTokens } from '@/theme/tokens';
 
 export default function AdminTabsLayout() {
   const { isAdmin, loading } = useAuth();
@@ -40,7 +40,7 @@ export default function AdminTabsLayout() {
         tabBarStyle: {
           backgroundColor: Colors.surface,
           borderTopColor: Colors.border,
-          height: Platform.OS === 'ios' ? 84 : 64,
+          height: DimensionsTokens.tabBarHeight,
           paddingBottom: Platform.OS === 'ios' ? 24 : 8,
           paddingTop: 6,
         },
@@ -54,8 +54,12 @@ export default function AdminTabsLayout() {
         name="index"
         options={{
           title: 'Overview',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="stats-chart-outline" size={size} color={typeof color === 'string' ? color : Colors.primary} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'stats-chart' : 'stats-chart-outline'}
+              size={size}
+              color={typeof color === 'string' ? color : Colors.primary}
+            />
           ),
         }}
       />
@@ -63,8 +67,12 @@ export default function AdminTabsLayout() {
         name="users"
         options={{
           title: 'Users',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="people-outline" size={size} color={typeof color === 'string' ? color : Colors.primary} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'people' : 'people-outline'}
+              size={size}
+              color={typeof color === 'string' ? color : Colors.primary}
+            />
           ),
         }}
       />
@@ -72,8 +80,12 @@ export default function AdminTabsLayout() {
         name="workers"
         options={{
           title: 'Workers',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="shield-checkmark-outline" size={size} color={typeof color === 'string' ? color : Colors.primary} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'shield-checkmark' : 'shield-checkmark-outline'}
+              size={size}
+              color={typeof color === 'string' ? color : Colors.primary}
+            />
           ),
         }}
       />
@@ -81,8 +93,12 @@ export default function AdminTabsLayout() {
         name="bookings"
         options={{
           title: 'Bookings',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="clipboard-outline" size={size} color={typeof color === 'string' ? color : Colors.primary} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'clipboard' : 'clipboard-outline'}
+              size={size}
+              color={typeof color === 'string' ? color : Colors.primary}
+            />
           ),
         }}
       />
@@ -90,8 +106,12 @@ export default function AdminTabsLayout() {
         name="finance"
         options={{
           title: 'Finance',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="cash-outline" size={size} color={typeof color === 'string' ? color : Colors.primary} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'cash' : 'cash-outline'}
+              size={size}
+              color={typeof color === 'string' ? color : Colors.primary}
+            />
           ),
         }}
       />
@@ -99,8 +119,12 @@ export default function AdminTabsLayout() {
         name="settings"
         options={{
           title: 'Settings',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="settings-outline" size={size} color={typeof color === 'string' ? color : Colors.primary} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <Ionicons
+              name={focused ? 'settings' : 'settings-outline'}
+              size={size}
+              color={typeof color === 'string' ? color : Colors.primary}
+            />
           ),
         }}
       />

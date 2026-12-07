@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { BookingCard } from '@/components/domain/BookingCard';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -12,6 +12,7 @@ import { Screen } from '@/components/ui/Screen';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { AppText } from '@/components/ui/Typography';
 import { formatInrFromPaise, rupeesToPaise } from '@/domain/pricing';
+import { useAsyncResource } from '@/hooks/useAsyncResource';
 import { useAuth } from '@/providers/AuthProvider';
 import { useToast } from '@/providers/ToastProvider';
 import {
@@ -20,7 +21,7 @@ import {
   fetchAdminFinanceData,
 } from '@/services/admin';
 import { Colors, Radius, Spacing } from '@/theme/tokens';
-import type { BookingRow, DisputeRow } from '@/types/database';
+import type { DisputeRow } from '@/types/database';
 
 export default function AdminBookingsAndDisputesScreen() {
   const router = useRouter();
@@ -28,10 +29,7 @@ export default function AdminBookingsAndDisputesScreen() {
   const { showToast } = useToast();
 
   const [view, setView] = useState<'bookings' | 'disputes'>('bookings');
-  const [bookings, setBookings] = useState<BookingRow[]>([]);
-  const [disputes, setDisputes] = useState<DisputeRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [search, setSearch] = useState('');
 
   const [resolving, setResolving] = useState<DisputeRow | null>(null);
   const [resStatus, setResStatus] = useState<
@@ -44,26 +42,26 @@ export default function AdminBookingsAndDisputesScreen() {
   const [resNotes, setResNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!isConfigured) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const [b, fin] = await Promise.all([fetchAdminBookings(), fetchAdminFinanceData()]);
-      setBookings(b);
-      setDisputes(fin.disputes);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to load bookings', 'error');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [isConfigured, showToast]);
+  const fetcher = useCallback(async () => {
+    const [b, fin] = await Promise.all([fetchAdminBookings(), fetchAdminFinanceData()]);
+    return { bookings: b, disputes: fin.disputes };
+  }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { data, loading, refreshing, reload } = useAsyncResource(fetcher, isConfigured);
+  const bookings = useMemo(() => data?.bookings ?? [], [data?.bookings]);
+  const disputes = useMemo(() => data?.disputes ?? [], [data?.disputes]);
+
+  const filteredBookings = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return bookings;
+    return bookings.filter(
+      (b) =>
+        b.booking_number.toLowerCase().includes(q) ||
+        b.city.toLowerCase().includes(q) ||
+        b.status.toLowerCase().includes(q) ||
+        (b.worker?.display_name ?? '').toLowerCase().includes(q)
+    );
+  }, [bookings, search]);
 
   const handleResolve = async () => {
     if (!resolving) return;
@@ -80,7 +78,7 @@ export default function AdminBookingsAndDisputesScreen() {
       setResNotes('');
       setRefundRs('0');
       showToast('Dispute resolved & logged', 'success');
-      await load();
+      await reload(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Resolution failed', 'error');
     } finally {
@@ -88,16 +86,9 @@ export default function AdminBookingsAndDisputesScreen() {
     }
   };
 
-  return (
-    <Screen
-      refreshing={refreshing}
-      onRefresh={() => {
-        setRefreshing(true);
-        load();
-      }}
-    >
+  const listHeader = (
+    <View style={styles.headerBlock}>
       <AppText variant="h1">Bookings & Disputes</AppText>
-
       <View style={styles.switchRow}>
         <Pressable
           onPress={() => setView('bookings')}
@@ -116,38 +107,67 @@ export default function AdminBookingsAndDisputesScreen() {
           </AppText>
         </Pressable>
       </View>
+      {view === 'bookings' ? (
+        <Input
+          placeholder="Search booking #, city, worker, or status..."
+          value={search}
+          onChangeText={setSearch}
+        />
+      ) : null}
+    </View>
+  );
 
-      {loading ? (
-        <LoadingCardSkeleton />
-      ) : view === 'bookings' ? (
-        bookings.length === 0 ? (
-          <EmptyState
-            icon="clipboard-outline"
-            title="No bookings yet"
-            description="Customer bookings will appear here."
-          />
-        ) : (
-          <View style={styles.stack}>
-            {bookings.map((b) => (
-              <BookingCard
-                key={b.id}
-                booking={b}
-                perspective="admin"
-                onPress={() => router.push(`/booking/${b.id}`)}
+  return (
+    <Screen scrollable={false} contentStyle={styles.screenBody}>
+      {view === 'bookings' ? (
+        <FlatList
+          data={loading ? [] : filteredBookings}
+          keyExtractor={(b) => b.id}
+          ListHeaderComponent={listHeader}
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => reload(true)}
+              tintColor={Colors.primary}
+              colors={[Colors.primary]}
+            />
+          }
+          renderItem={({ item: b }) => (
+            <BookingCard
+              booking={b}
+              perspective="admin"
+              onPress={() => router.push(`/booking/${b.id}`)}
+            />
+          )}
+          ListEmptyComponent={
+            loading ? (
+              <LoadingCardSkeleton />
+            ) : (
+              <EmptyState
+                icon="clipboard-outline"
+                title="No matching bookings"
+                description="Customer bookings will appear here."
               />
-            ))}
-          </View>
-        )
-      ) : disputes.length === 0 ? (
-        <EmptyState
-          icon="checkmark-done-outline"
-          title="No disputes"
-          description="Contested bookings and customer/worker disputes appear here."
+            )
+          }
         />
       ) : (
-        <View style={styles.stack}>
-          {disputes.map((d) => (
-            <Card key={d.id} style={styles.card}>
+        <FlatList
+          data={loading ? [] : disputes}
+          keyExtractor={(d) => d.id}
+          ListHeaderComponent={listHeader}
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => reload(true)}
+              tintColor={Colors.primary}
+              colors={[Colors.primary]}
+            />
+          }
+          renderItem={({ item: d }) => (
+            <Card style={styles.card}>
               <View style={styles.rowBetween}>
                 <AppText variant="h3">{d.booking?.booking_number ?? 'Disputed Booking'}</AppText>
                 <StatusBadge
@@ -175,8 +195,19 @@ export default function AdminBookingsAndDisputesScreen() {
                 </AppText>
               )}
             </Card>
-          ))}
-        </View>
+          )}
+          ListEmptyComponent={
+            loading ? (
+              <LoadingCardSkeleton />
+            ) : (
+              <EmptyState
+                icon="checkmark-done-outline"
+                title="No disputes"
+                description="Contested bookings and customer/worker disputes appear here."
+              />
+            )
+          }
+        />
       )}
 
       <ConfirmationSheet
@@ -229,6 +260,9 @@ export default function AdminBookingsAndDisputesScreen() {
 }
 
 const styles = StyleSheet.create({
+  screenBody: { padding: 0 },
+  listContent: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
+  headerBlock: { gap: Spacing.md },
   switchRow: {
     flexDirection: 'row',
     backgroundColor: Colors.surfaceMuted,
@@ -243,7 +277,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tabBtnActive: { backgroundColor: Colors.primary },
-  stack: { gap: Spacing.md },
   card: { gap: Spacing.sm },
   rowBetween: {
     flexDirection: 'row',

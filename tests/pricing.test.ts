@@ -90,3 +90,4 @@ describe('Pricing & Commission Engine (Integer Paise)', () => {
     expect(bpsToPercentLabel(850)).toBe('8.50%');
   });
 });
+

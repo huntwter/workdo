@@ -64,6 +64,10 @@ Deno.serve(async (req: Request) => {
 
     if (!booking) throw new HttpError(404, 'Associated booking not found');
 
+    if (booking.payment_status === 'paid') {
+      throw new HttpError(409, 'Booking has already been paid');
+    }
+
     let finalPaymentId = '';
     let txStatus: 'captured' | 'failed' = 'captured';
     let failureReason: string | null = null;
@@ -99,8 +103,12 @@ Deno.serve(async (req: Request) => {
         throw new HttpError(502, 'Unable to verify payment with Razorpay API');
       }
 
-      if (Number(rzpPay.amount) !== Number(order.amount_paise)) {
-        throw new HttpError(400, 'Captured amount does not match order amount');
+      if (
+        Number(rzpPay.amount) !== Number(order.amount_paise) ||
+        rzpPay.currency !== 'INR' ||
+        rzpPay.order_id !== order.provider_order_id
+      ) {
+        throw new HttpError(400, 'Razorpay payment details do not match order amount, currency, or order ID');
       }
 
       finalPaymentId = razorpayPaymentId;
@@ -222,3 +230,4 @@ Deno.serve(async (req: Request) => {
     return handleEdgeError(err);
   }
 });
+

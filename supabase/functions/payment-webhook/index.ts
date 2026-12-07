@@ -89,7 +89,13 @@ Deno.serve(async (req: Request) => {
         .eq('id', order.booking_id)
         .single();
 
-      if (eventType === 'payment.captured' && booking && booking.payment_status !== 'paid') {
+      if (
+        eventType === 'payment.captured' &&
+        booking &&
+        booking.payment_status !== 'paid' &&
+        amountPaise === Number(order.amount_paise) &&
+        String(paymentEntity.currency ?? 'INR') === 'INR'
+      ) {
         const { data: tx } = await admin
           .from('payment_transactions')
           .upsert(
@@ -152,5 +158,49 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  const refundEntity = (payload as {
+    payload?: { refund?: { entity?: Record<string, unknown> } };
+  })?.payload?.refund?.entity;
+
+  if (refundEntity && eventType === 'refund.processed') {
+    const providerPaymentId = String(refundEntity.payment_id ?? '');
+    const providerRefundId = String(refundEntity.id ?? '');
+    const refundAmount = Number(refundEntity.amount ?? 0);
+
+    const { data: tx } = await admin
+      .from('payment_transactions')
+      .select('*')
+      .eq('provider_payment_id', providerPaymentId)
+      .maybeSingle();
+
+    if (tx) {
+      const fullRefund = refundAmount >= Number(tx.amount_paise);
+      await admin
+        .from('payment_transactions')
+        .update({ status: fullRefund ? 'refunded' : 'partially_refunded' })
+        .eq('id', tx.id);
+
+      await admin
+        .from('bookings')
+        .update({ payment_status: fullRefund ? 'refunded' : 'partially_refunded' })
+        .eq('id', tx.booking_id);
+
+      await admin.from('refunds').upsert(
+        {
+          payment_transaction_id: tx.id,
+          booking_id: tx.booking_id,
+          requested_by: tx.booking_id, // fallback overwritten if existing refund row matched
+          amount_paise: refundAmount,
+          reason: 'Razorpay webhook refund.processed',
+          provider_refund_id: providerRefundId,
+          status: 'processed',
+          processed_at: new Date().toISOString(),
+        },
+        { onConflict: 'provider_refund_id' }
+      ).catch(() => {});
+    }
+  }
+
   return jsonResponse({ status: 'processed', eventType, eventId: idempotentEventId });
 });
+

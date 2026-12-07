@@ -127,6 +127,13 @@ export default function CreateBookingWizardScreen() {
           if (d.stateName) setStateName(d.stateName);
           if (d.pinCode) setPinCode(d.pinCode);
           if (d.selectedSlot) setSelectedSlot(d.selectedSlot);
+          if (d.selectedDateIso) {
+            const parsedDate = new Date(d.selectedDateIso);
+            if (!Number.isNaN(parsedDate.getTime())) setSelectedDate(parsedDate);
+          }
+          if (typeof d.preferredWorkerId === 'string' || d.preferredWorkerId === null) {
+            setPreferredWorkerId(d.preferredWorkerId);
+          }
           if (d.step && d.step >= 1 && d.step <= 5) setStep(d.step);
           if (d.idempotencyKey) setIdempotencyKey(d.idempotencyKey);
           return;
@@ -167,7 +174,9 @@ export default function CreateBookingWizardScreen() {
       city,
       stateName,
       pinCode,
+      selectedDateIso: selectedDate.toISOString().slice(0, 10),
       selectedSlot,
+      preferredWorkerId,
     };
     AsyncStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft)).catch(() => {});
   }, [
@@ -180,8 +189,10 @@ export default function CreateBookingWizardScreen() {
     localPhotoUris,
     locality,
     pinCode,
+    preferredWorkerId,
     problemDescription,
     selectedAddressId,
+    selectedDate,
     selectedSlot,
     stateName,
     step,
@@ -549,6 +560,37 @@ export default function CreateBookingWizardScreen() {
         {step === 4 ? (
           <Card style={styles.card}>
             <AppText variant="h2">4. Preferred Date & Time Slot</AppText>
+            <View style={styles.photoBtnRow}>
+              {[
+                { label: 'Today', offset: 0 },
+                { label: 'Tomorrow', offset: 1 },
+                { label: '+2 Days', offset: 2 },
+              ].map((opt) => {
+                const candidate = new Date();
+                candidate.setDate(candidate.getDate() + opt.offset);
+                const isSelected =
+                  selectedDate.toISOString().slice(0, 10) ===
+                  candidate.toISOString().slice(0, 10);
+                return (
+                  <Pressable
+                    key={opt.label}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      setSelectedDate(candidate);
+                    }}
+                    style={[
+                      styles.selectItem,
+                      { flex: 1, justifyContent: 'center', paddingVertical: 10 },
+                      isSelected && styles.selectItemActive,
+                    ]}
+                  >
+                    <AppText variant="caption" color={isSelected ? Colors.primary : Colors.text}>
+                      {opt.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
             <Button
               title={`Date: ${selectedDate.toLocaleDateString('en-IN', {
                 day: '2-digit',

@@ -294,3 +294,4 @@ CREATE POLICY support_tickets_admin_update ON public.support_tickets
 -- 29. admin_audit_logs (append-only, strictly admin read)
 CREATE POLICY admin_audit_logs_admin_select ON public.admin_audit_logs
   FOR SELECT USING (public.is_admin());
+

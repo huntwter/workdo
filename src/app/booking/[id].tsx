@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookingProgressStepper } from '@/components/domain/BookingProgressStepper';
 import { PriceBreakdown } from '@/components/domain/PriceBreakdown';
@@ -88,6 +88,8 @@ export default function BookingDetailsScreen() {
     null
   );
   const [payMethod, setPayMethod] = useState<'upi' | 'card' | 'netbanking'>('upi');
+  const [livePaymentId, setLivePaymentId] = useState('');
+  const [liveSignature, setLiveSignature] = useState('');
   const [paying, setPaying] = useState(false);
   const [paymentOutcomeMessage, setPaymentOutcomeMessage] = useState<{
     tone: 'success' | 'error';
@@ -130,7 +132,17 @@ export default function BookingDetailsScreen() {
     );
   }
 
-  const { booking, privateDetails, events, quotes, review, disputes } = data;
+  const {
+    booking,
+    privateDetails,
+    customerOtp,
+    problemDescription,
+    photoUrls,
+    events,
+    quotes,
+    review,
+    disputes,
+  } = data;
   const uid = session?.user?.id;
   const userPerspectiveRole =
     activeMode === 'admin'
@@ -202,6 +214,13 @@ export default function BookingDetailsScreen() {
 
   const handleVerifyPayment = async (outcome: 'succeed' | 'fail') => {
     if (!paymentOrderData) return;
+    if (paymentOrderData.liveConfigured && (!livePaymentId.trim() || !liveSignature.trim())) {
+      setPaymentOutcomeMessage({
+        tone: 'error',
+        text: 'Enter the Razorpay Payment ID and HMAC Signature returned by Checkout to verify.',
+      });
+      return;
+    }
     setPaying(true);
     setPaymentOutcomeMessage(null);
     try {
@@ -209,6 +228,11 @@ export default function BookingDetailsScreen() {
         paymentOrderId: paymentOrderData.order.id,
         method: paymentOrderData.liveConfigured ? payMethod : 'sandbox',
         sandboxOutcome: outcome,
+        razorpayOrderId: paymentOrderData.liveConfigured
+          ? paymentOrderData.order.provider_order_id ?? undefined
+          : undefined,
+        razorpayPaymentId: paymentOrderData.liveConfigured ? livePaymentId.trim() : undefined,
+        razorpaySignature: paymentOrderData.liveConfigured ? liveSignature.trim() : undefined,
       });
       if (res.verified) {
         triggerHaptic('success');
@@ -371,13 +395,13 @@ export default function BookingDetailsScreen() {
                 Landmark: {privateDetails.full_address_json.landmark}
               </AppText>
             ) : null}
-            {userPerspectiveRole === 'customer' && privateDetails.completion_otp_plain ? (
+            {userPerspectiveRole === 'customer' && customerOtp ? (
               <View style={styles.otpBox}>
                 <AppText variant="label" color={Colors.primary}>
                   COMPLETION OTP (SHARE ONLY WHEN WORK IS DONE)
                 </AppText>
                 <AppText variant="h1" color={Colors.primary}>
-                  {privateDetails.completion_otp_plain}
+                  {customerOtp}
                 </AppText>
               </View>
             ) : null}
@@ -388,6 +412,28 @@ export default function BookingDetailsScreen() {
           </AppText>
         )}
       </Card>
+
+      {problemDescription || photoUrls.length > 0 ? (
+        <Card style={styles.card}>
+          <AppText variant="h3">Problem Details & Photos</AppText>
+          {problemDescription ? (
+            <AppText variant="body" color={Colors.textSecondary}>
+              {problemDescription}
+            </AppText>
+          ) : null}
+          {photoUrls.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
+              {photoUrls.map((uri) => (
+                <Image
+                  key={uri}
+                  source={{ uri }}
+                  style={{ width: 92, height: 92, borderRadius: Radius.md, backgroundColor: Colors.surfaceMuted }}
+                />
+              ))}
+            </ScrollView>
+          ) : null}
+        </Card>
+      ) : null}
 
       {/* Pending Additional Work Quotes */}
       {pendingAdditionalQuotes.map((q) => (
@@ -464,7 +510,7 @@ export default function BookingDetailsScreen() {
             onChangeText={setOtpInput}
             keyboardType="number-pad"
             maxLength={4}
-            placeholder={privateDetails?.completion_otp_plain ?? 'e.g. 4821'}
+            placeholder={customerOtp ?? 'e.g. 4821'}
           />
           <Button
             title="Confirm Work Completed"
@@ -604,6 +650,29 @@ export default function BookingDetailsScreen() {
         onConfirm={handleReschedule}
         onCancel={() => setRescheduleOpen(false)}
       >
+        <View style={styles.chipsWrap}>
+          {[
+            { label: 'Today', offset: 0 },
+            { label: 'Tomorrow', offset: 1 },
+            { label: '+2 Days', offset: 2 },
+          ].map((opt) => {
+            const d = new Date();
+            d.setDate(d.getDate() + opt.offset);
+            const active =
+              rescheduleDate.toISOString().slice(0, 10) === d.toISOString().slice(0, 10);
+            return (
+              <Pressable
+                key={opt.label}
+                onPress={() => setRescheduleDate(d)}
+                style={[styles.chip, active && styles.chipActive]}
+              >
+                <AppText variant="caption" color={active ? '#FFFFFF' : Colors.text}>
+                  {opt.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
         <Button
           title={`Date: ${rescheduleDate.toLocaleDateString('en-IN', {
             day: '2-digit',
@@ -752,7 +821,27 @@ export default function BookingDetailsScreen() {
                   Live Razorpay merchant credentials are not configured on this server. You can test both success and failure verification boundaries honestly below.
                 </AppText>
               </Card>
-            ) : null}
+            ) : (
+              <Card variant="muted" style={{ gap: 6 }}>
+                <AppText variant="label" color={Colors.primary}>
+                  RAZORPAY LIVE ORDER: {paymentOrderData.order.provider_order_id}
+                </AppText>
+                <Input
+                  label="Razorpay Payment ID"
+                  placeholder="pay_..."
+                  value={livePaymentId}
+                  onChangeText={setLivePaymentId}
+                  autoCapitalize="none"
+                />
+                <Input
+                  label="Razorpay Signature"
+                  placeholder="HMAC-SHA256 signature"
+                  value={liveSignature}
+                  onChangeText={setLiveSignature}
+                  autoCapitalize="none"
+                />
+              </Card>
+            )}
 
             {paymentOutcomeMessage ? (
               <Card

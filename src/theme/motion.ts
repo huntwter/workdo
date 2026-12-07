@@ -23,3 +23,4 @@ export function getModalFadeOut(reducedMotion: boolean) {
   if (reducedMotion) return undefined;
   return FadeOut.duration(MotionTokens.durations.fast);
 }
+

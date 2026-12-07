@@ -16,8 +16,7 @@ import {
   fetchCustomerAddresses,
   upsertCustomerAddress,
 } from '@/services/marketplace';
-import { Spacing } from '@/theme/tokens';
-import { Colors } from '@/theme/tokens';
+import { Colors, Spacing } from '@/theme/tokens';
 
 export default function AddressesScreen() {
   const { isConfigured } = useAuth();

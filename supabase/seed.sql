@@ -75,3 +75,4 @@ BEGIN
   CROSS JOIN (VALUES (1), (2), (3), (4), (5), (6)) AS d(day)
   ON CONFLICT (worker_id, day_of_week) DO NOTHING;
 END $$;
+

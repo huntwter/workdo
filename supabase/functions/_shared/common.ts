@@ -110,3 +110,4 @@ export function handleEdgeError(err: unknown): Response {
   const message = err instanceof Error ? err.message : 'Internal server error';
   return jsonResponse({ error: message }, 500);
 }
+

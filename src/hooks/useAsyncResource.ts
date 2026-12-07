@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export function useAsyncResource<T>(
   fetcher: () => Promise<T>,
@@ -8,8 +8,6 @@ export function useAsyncResource<T>(
   const [loading, setLoading] = useState(enabled);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fetcherRef = useRef(fetcher);
-  fetcherRef.current = fetcher;
 
   const reload = useCallback(async (isRefresh = false) => {
     if (!enabled) return;
@@ -18,7 +16,7 @@ export function useAsyncResource<T>(
     }
     setError(null);
     try {
-      const next = await fetcherRef.current();
+      const next = await fetcher();
       setData(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Request failed');
@@ -26,13 +24,12 @@ export function useAsyncResource<T>(
       setLoading(false);
       setRefreshing(false);
     }
-  }, [enabled]);
+  }, [enabled, fetcher]);
 
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    fetcherRef
-      .current()
+    fetcher()
       .then((next) => {
         if (!active) return;
         setData(next);
@@ -52,7 +49,7 @@ export function useAsyncResource<T>(
     return () => {
       active = false;
     };
-  }, [enabled]);
+  }, [enabled, fetcher]);
 
   return { data, setData, loading, refreshing, error, reload };
 }

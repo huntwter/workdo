@@ -123,3 +123,4 @@ describe('Security, RLS, Edge Functions & Architecture Invariants', () => {
     expect(easJson.build.production.android.buildType).toBe('app-bundle');
   });
 });
+

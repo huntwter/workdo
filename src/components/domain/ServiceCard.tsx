@@ -39,10 +39,10 @@ export const ServiceCard = React.memo(function ServiceCard({
     <AnimatedPressable
       onPress={onPress}
       onPressIn={() => {
-        if (!reducedMotion) scale.value = withSpring(0.97, MotionTokens.springs.press);
+        if (!reducedMotion) scale.set(withSpring(0.97, MotionTokens.springs.press));
       }}
       onPressOut={() => {
-        if (!reducedMotion) scale.value = withSpring(1, MotionTokens.springs.press);
+        if (!reducedMotion) scale.set(withSpring(1, MotionTokens.springs.press));
       }}
       accessibilityRole="button"
       accessibilityLabel={`${category.name}, starting at ${formatInrFromPaise(

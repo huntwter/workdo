@@ -118,3 +118,4 @@ export const PAYMENT_STATUS_META: Record<
   partially_refunded: { label: 'Partially Refunded', tone: 'info' },
   refunded: { label: 'Refunded', tone: 'info' },
 };
+

@@ -24,7 +24,7 @@ const LANGUAGES = ['English', 'Hindi', 'Kannada', 'Marathi', 'Tamil', 'Telugu', 
 
 export default function WorkerOnboardingScreen() {
   const router = useRouter();
-  const { userContext, refreshUserContext, switchAppMode } = useAuth();
+  const { userContext, isConfigured, refreshUserContext, switchAppMode } = useAuth();
   const { showToast } = useToast();
 
   const existing = userContext?.workerProfile;
@@ -52,13 +52,19 @@ export default function WorkerOnboardingScreen() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (!isConfigured) return;
+    let active = true;
     fetchServiceCategories()
       .then((cats) => {
+        if (!active) return;
         setCategories(cats);
         if (cats[0]) setSelectedCatId(cats[0].id);
       })
       .catch(() => {});
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [isConfigured]);
 
   const toggleLanguage = (lang: string) => {
     setSelectedLanguages((prev) =>
@@ -94,14 +100,14 @@ export default function WorkerOnboardingScreen() {
     const parsed = workerOnboardingSchema.safeParse({
       display_name: displayName,
       bio,
-      experience_years: Number(experienceYears) || 0,
+      experience_years: Number(experienceYears),
       skills: skills.length > 0 ? skills : ['General Service'],
       languages: selectedLanguages,
       working_locality: workingLocality,
       working_city: workingCity,
       working_state: workingState,
       working_pin_code: workingPin,
-      service_radius_km: Number(radiusKm) || 10,
+      service_radius_km: Number(radiusKm),
     });
 
     if (!parsed.success) {
@@ -286,6 +292,7 @@ export default function WorkerOnboardingScreen() {
           title={existing ? 'Save Worker Profile' : 'Submit for Verification'}
           onPress={handleSubmit}
           loading={submitting}
+          haptic="success"
         />
       </Card>
     </Screen>
@@ -304,3 +311,4 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: Colors.primary },
 });
+

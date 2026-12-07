@@ -75,3 +75,4 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
 export function usePreferences() {
   return useContext(PreferencesContext);
 }
+

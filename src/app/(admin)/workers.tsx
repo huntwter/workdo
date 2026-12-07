@@ -1,6 +1,6 @@
 import * as WebBrowser from 'expo-web-browser';
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmationSheet } from '@/components/ui/ConfirmationSheet';
@@ -10,6 +10,7 @@ import { LoadingCardSkeleton } from '@/components/ui/LoadingSkeleton';
 import { Screen } from '@/components/ui/Screen';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { AppText } from '@/components/ui/Typography';
+import { useAsyncResource } from '@/hooks/useAsyncResource';
 import { useAuth } from '@/providers/AuthProvider';
 import { useToast } from '@/providers/ToastProvider';
 import {
@@ -18,19 +19,13 @@ import {
   fetchAdminWorkers,
 } from '@/services/admin';
 import { Colors, Radius, Spacing } from '@/theme/tokens';
-import type { VerificationStatus, WorkerDocumentRow, WorkerProfileRow } from '@/types/database';
+import type { VerificationStatus, WorkerProfileRow } from '@/types/database';
 
 export default function AdminWorkersScreen() {
   const { isConfigured } = useAuth();
   const { showToast } = useToast();
 
-  const [workers, setWorkers] = useState<(WorkerProfileRow & { documents?: WorkerDocumentRow[] })[]>(
-    []
-  );
   const [filter, setFilter] = useState<'all' | VerificationStatus>('pending');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
   const [reviewAction, setReviewAction] = useState<{
     worker: WorkerProfileRow;
     status: Exclude<VerificationStatus, 'pending'>;
@@ -38,28 +33,13 @@ export default function AdminWorkersScreen() {
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!isConfigured) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const list = await fetchAdminWorkers();
-      setWorkers(list);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to load workers', 'error');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [isConfigured, showToast]);
+  const fetcher = useCallback(() => fetchAdminWorkers(), []);
+  const { data, loading, refreshing, reload } = useAsyncResource(fetcher, isConfigured);
+  const workers = useMemo(() => data ?? [], [data]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const filtered = workers.filter((w) =>
-    filter === 'all' ? true : w.verification_status === filter
+  const filtered = useMemo(
+    () => workers.filter((w) => (filter === 'all' ? true : w.verification_status === filter)),
+    [filter, workers]
   );
 
   const handleOpenDocument = async (storagePath: string) => {
@@ -79,7 +59,7 @@ export default function AdminWorkersScreen() {
       setReviewAction(null);
       setNotes('');
       showToast(`Worker marked ${reviewAction.status}`, 'success');
-      await load();
+      await reload(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Review failed', 'error');
     } finally {
@@ -88,122 +68,144 @@ export default function AdminWorkersScreen() {
   };
 
   return (
-    <Screen
-      refreshing={refreshing}
-      onRefresh={() => {
-        setRefreshing(true);
-        load();
-      }}
-    >
-      <AppText variant="h1">Worker Verification & Directory</AppText>
-
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
-        {(['pending', 'under_review', 'approved', 'rejected', 'suspended', 'all'] as const).map(
-          (st) => (
-            <Pressable
-              key={st}
-              onPress={() => setFilter(st)}
-              style={[styles.pill, filter === st && styles.pillActive]}
+    <Screen scrollable={false} contentStyle={styles.screenBody}>
+      <FlatList
+        data={loading ? [] : filtered}
+        keyExtractor={(w) => w.user_id}
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={
+          <View style={styles.headerBlock}>
+            <AppText variant="h1">Worker Verification & Directory</AppText>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tabs}
             >
-              <AppText variant="caption" color={filter === st ? '#FFFFFF' : Colors.textSecondary}>
-                {st.replace('_', ' ').toUpperCase()}
-              </AppText>
-            </Pressable>
-          )
-        )}
-      </ScrollView>
-
-      {loading ? (
-        <LoadingCardSkeleton />
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          icon="shield-checkmark-outline"
-          title={`No ${filter} workers`}
-          description="Worker verification applications will show up here for review."
-        />
-      ) : (
-        <View style={styles.stack}>
-          {filtered.map((w) => (
-            <Card key={w.user_id} style={styles.card}>
-              <View style={styles.rowBetween}>
-                <View style={{ flex: 1 }}>
-                  <AppText variant="h3">{w.display_name}</AppText>
-                  <AppText variant="caption" color={Colors.textSecondary}>
-                    {w.experience_years} yrs • {w.working_locality}, {w.working_city} (
-                    {w.working_pin_code ?? 'No PIN'})
-                  </AppText>
-                </View>
-                <StatusBadge
-                  label={w.verification_status.toUpperCase()}
-                  tone={
-                    w.verification_status === 'approved'
-                      ? 'success'
-                      : w.verification_status === 'rejected' || w.verification_status === 'suspended'
-                      ? 'error'
-                      : 'warning'
-                  }
-                />
-              </View>
-
-              <AppText variant="caption" color={Colors.textSecondary}>
-                Skills: {w.skills.join(', ') || 'None specified'}
-              </AppText>
-
-              {(w.documents ?? []).length > 0 ? (
-                <View style={styles.docsRow}>
-                  {(w.documents ?? []).map((doc) => (
-                    <Button
-                      key={doc.id}
-                      title={`Inspect ${doc.doc_type.replace('_', ' ')}`}
-                      variant="outline"
-                      compact
-                      onPress={() => handleOpenDocument(doc.storage_path)}
-                    />
-                  ))}
-                </View>
-              ) : (
-                <AppText variant="caption" color={Colors.textMuted}>
-                  No private KYC documents uploaded yet.
-                </AppText>
+              {(['pending', 'under_review', 'approved', 'rejected', 'suspended', 'all'] as const).map(
+                (st) => (
+                  <Pressable
+                    key={st}
+                    onPress={() => setFilter(st)}
+                    style={[styles.pill, filter === st && styles.pillActive]}
+                  >
+                    <AppText
+                      variant="caption"
+                      color={filter === st ? '#FFFFFF' : Colors.textSecondary}
+                    >
+                      {st.replace('_', ' ').toUpperCase()}
+                    </AppText>
+                  </Pressable>
+                )
               )}
-
-              <View style={styles.actions}>
-                {w.verification_status !== 'approved' ? (
-                  <Button
-                    title="Approve"
-                    compact
-                    onPress={() => setReviewAction({ worker: w, status: 'approved' })}
-                    style={{ flex: 1 }}
-                  />
-                ) : null}
-                {w.verification_status !== 'rejected' && w.verification_status !== 'approved' ? (
-                  <Button
-                    title="Reject"
-                    variant="secondary"
-                    compact
-                    onPress={() => setReviewAction({ worker: w, status: 'rejected' })}
-                    style={{ flex: 1 }}
-                  />
-                ) : null}
-                {w.verification_status !== 'suspended' ? (
-                  <Button
-                    title="Suspend"
-                    variant="danger"
-                    compact
-                    onPress={() => setReviewAction({ worker: w, status: 'suspended' })}
-                    style={{ flex: 1 }}
-                  />
-                ) : null}
+            </ScrollView>
+          </View>
+        }
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => reload(true)}
+            tintColor={Colors.primary}
+            colors={[Colors.primary]}
+          />
+        }
+        renderItem={({ item: w }) => (
+          <Card style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="h3">{w.display_name}</AppText>
+                <AppText variant="caption" color={Colors.textSecondary}>
+                  {w.experience_years} yrs • {w.working_locality}, {w.working_city} (
+                  {w.working_pin_code ?? 'No PIN'})
+                </AppText>
               </View>
-            </Card>
-          ))}
-        </View>
-      )}
+              <StatusBadge
+                label={w.verification_status.toUpperCase()}
+                tone={
+                  w.verification_status === 'approved'
+                    ? 'success'
+                    : w.verification_status === 'rejected' || w.verification_status === 'suspended'
+                    ? 'error'
+                    : 'warning'
+                }
+              />
+            </View>
+
+            <AppText variant="caption" color={Colors.textSecondary}>
+              Skills: {w.skills.join(', ') || 'None specified'}
+            </AppText>
+            {w.bio ? (
+              <AppText variant="caption" color={Colors.textMuted}>
+                {w.bio}
+              </AppText>
+            ) : null}
+
+            {(w.documents ?? []).length > 0 ? (
+              <View style={styles.docsRow}>
+                {(w.documents ?? []).map((doc) => (
+                  <Button
+                    key={doc.id}
+                    title={`Inspect ${doc.doc_type.replace('_', ' ')}`}
+                    variant="outline"
+                    compact
+                    onPress={() => handleOpenDocument(doc.storage_path)}
+                  />
+                ))}
+              </View>
+            ) : (
+              <AppText variant="caption" color={Colors.textMuted}>
+                No private KYC documents uploaded yet.
+              </AppText>
+            )}
+
+            <View style={styles.actions}>
+              {w.verification_status !== 'approved' ? (
+                <Button
+                  title="Approve"
+                  compact
+                  onPress={() => setReviewAction({ worker: w, status: 'approved' })}
+                  style={{ flex: 1 }}
+                />
+              ) : null}
+              {w.verification_status !== 'rejected' && w.verification_status !== 'approved' ? (
+                <Button
+                  title="Reject"
+                  variant="secondary"
+                  compact
+                  onPress={() => setReviewAction({ worker: w, status: 'rejected' })}
+                  style={{ flex: 1 }}
+                />
+              ) : null}
+              {w.verification_status !== 'suspended' ? (
+                <Button
+                  title="Suspend"
+                  variant="danger"
+                  compact
+                  onPress={() => setReviewAction({ worker: w, status: 'suspended' })}
+                  style={{ flex: 1 }}
+                />
+              ) : null}
+            </View>
+          </Card>
+        )}
+        ListEmptyComponent={
+          loading ? (
+            <LoadingCardSkeleton />
+          ) : (
+            <EmptyState
+              icon="shield-checkmark-outline"
+              title={`No ${filter} workers`}
+              description="Worker verification applications will show up here for review."
+            />
+          )
+        }
+      />
 
       <ConfirmationSheet
         visible={Boolean(reviewAction)}
         title={`Confirm Worker ${reviewAction?.status.toUpperCase() ?? ''}`}
-        message={`Update verification status for ${reviewAction?.worker.display_name ?? ''}? This action is logged permanently.`}
+        message={`Update verification status for ${
+          reviewAction?.worker.display_name ?? ''
+        }? This action is logged permanently.`}
         confirmLabel="Confirm & Log"
         destructive={reviewAction?.status === 'rejected' || reviewAction?.status === 'suspended'}
         loading={submitting}
@@ -222,6 +224,9 @@ export default function AdminWorkersScreen() {
 }
 
 const styles = StyleSheet.create({
+  screenBody: { padding: 0 },
+  listContent: { padding: Spacing.lg, gap: Spacing.md, paddingBottom: Spacing.xxxl },
+  headerBlock: { gap: Spacing.md },
   tabs: { gap: Spacing.sm },
   pill: {
     paddingHorizontal: 12,
@@ -232,7 +237,6 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   pillActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  stack: { gap: Spacing.md },
   card: { gap: Spacing.sm },
   rowBetween: {
     flexDirection: 'row',

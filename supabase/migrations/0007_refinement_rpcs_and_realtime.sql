@@ -59,3 +59,4 @@ BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.worker_profiles;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
