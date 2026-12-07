@@ -384,9 +384,23 @@ Deno.serve(async (req: Request) => {
         admin.from('worker_settlements').select('id, booking_id, net_payable_paise, status'),
       ]);
 
-      const paidBookings = paidBookingsRes.data ?? [];
-      const capturedTx = capturedTxRes.data ?? [];
-      const settlements = settlementsRes.data ?? [];
+      const paidBookings = (paidBookingsRes.data ?? []) as {
+        id: string;
+        booking_number: string;
+        subtotal_paise: number;
+        worker_net_paise: number;
+      }[];
+      const capturedTx = (capturedTxRes.data ?? []) as {
+        id: string;
+        booking_id: string;
+        amount_paise: number;
+      }[];
+      const settlements = (settlementsRes.data ?? []) as {
+        id: string;
+        booking_id: string;
+        net_payable_paise: number;
+        status: string;
+      }[];
 
       const txByBooking = new Map(capturedTx.map((t) => [t.booking_id, t]));
       const settleByBooking = new Map(settlements.map((s) => [s.booking_id, s]));

@@ -79,6 +79,8 @@ describe('Red-Team Security & Concurrency Regression Suite', () => {
     expect(adminFn).toContain('Worker document record not found');
     expect(adminFn).toContain('!Number.isInteger(refundPaise)');
     expect(adminFn).toContain('refundPaise < 0');
+    expect(fs.existsSync(path.join(ROOT, 'supabase/functions/tsconfig.json'))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, 'supabase/functions/deno.d.ts'))).toBe(true);
   });
 
   it('avoids raw UTC date slicing in booking/worker flows', () => {
