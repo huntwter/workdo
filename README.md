@@ -52,7 +52,7 @@ Workdo/
 │   └── theme/                     # Design tokens (Colors, Typography, Elevation, MotionTokens)
 ├── supabase/
 │   ├── config.toml                # Supabase local & Edge Function JWT config
-│   ├── migrations/                # SQL migrations 0001 through 0007
+│   ├── migrations/                # SQL migrations 0001 through 0008
 │   ├── seed.sql                   # Development seed data (local/staging only)
 │   └── functions/                 # Edge Functions (auth, payment order/verify/webhook, notifications, admin)
 └── tests/                         # Vitest automated unit, workflow & security invariant suites
@@ -175,3 +175,9 @@ Workdo is configured for Android (`com.workdo.app`) and iOS (`com.workdo.app`) i
    ```
 
 *(Note: Never claim Google Play Store publication without signing keys, Play Console developer account verification, and completed release review.)*
+
+---
+
+## Team
+
+- Yash Ojha, Satendra, Jatin, Rohit
