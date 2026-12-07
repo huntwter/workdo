@@ -1,0 +1,46 @@
+project_id = "workdo"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "workdo://auth/callback"
+additional_redirect_urls = ["exp://127.0.0.1:8081", "workdo://"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+enable_signup = true
+
+[auth.sms]
+enable_signup = true
+enable_confirmations = true
+
+[functions.auth-account-action]
+verify_jwt = true
+
+[functions.payment-create-order]
+verify_jwt = true
+
+[functions.payment-verify]
+verify_jwt = true
+
+[functions.payment-webhook]
+verify_jwt = false
+
+[functions.send-notification]
+verify_jwt = true
+
+[functions.admin-actions]
+verify_jwt = true
